@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ghsemail/GeeGooAgent/internal/slots"
+	"github.com/ghsemail/GeeGooAgent/internal/tools"
 )
 
 // Deterministic data preparation for Diagnose and the quick probe: the same code,
@@ -217,6 +218,37 @@ func (plan DiagnoseFetchPlan) Apply(args map[string]any) {
 	if plan.AsOf != "" {
 		args["as_of"] = plan.AsOf
 	}
+}
+
+// FetchPreparedSeries runs a planned probe. A request above the latest-bar cap can come
+// back empty when the upstream data fetch is slow, so it is retried once and then falls
+// back to the latest 800 bars. The returned plan matches the data, so the fallback is
+// reported as a bar-cap truncation by FinalizeDiagnoseWindow.
+func FetchPreparedSeries(
+	args map[string]any,
+	plan DiagnoseFetchPlan,
+	run func(map[string]any) tools.Result,
+) (tools.Result, DiagnoseFetchPlan) {
+	res := run(args)
+	if plan.AsOf == "" || hasSeriesBars(res) {
+		return res, plan
+	}
+	if res = run(args); hasSeriesBars(res) {
+		return res, plan
+	}
+	fallback := plan
+	fallback.Limit, fallback.AsOf = signalProbeCapLatest, ""
+	latest := make(map[string]any, len(args))
+	for k, v := range args {
+		latest[k] = v
+	}
+	fallback.Apply(latest)
+	return run(latest), fallback
+}
+
+func hasSeriesBars(res tools.Result) bool {
+	bars, _ := res.Data["bars"].([]any)
+	return res.Status == tools.StatusOK && len(bars) > 0
 }
 
 // DiagnoseWindowApplied reports whether data was already clipped to its evaluated window.

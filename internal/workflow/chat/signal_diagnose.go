@@ -290,7 +290,9 @@ func (r *Runner) phaseSignalDiagnoseRunProbe(
 	}.ProbeArgs(time.Now())
 
 	probeStart := time.Now()
-	probeRes := r.runTool(ctx, toolCtx, "probe_bot_signal_series", probeArgs, recordTool)
+	probeRes, plan := strategydev.FetchPreparedSeries(probeArgs, plan, func(args map[string]any) tools.Result {
+		return r.runTool(ctx, toolCtx, "probe_bot_signal_series", args, recordTool)
+	})
 	recordPhaseTiming(flow, "run_probe:probe_bot_signal_series", time.Since(probeStart))
 	recordProbeToolMeta(flow, "probe_bot_signal_series", probeRes)
 	if probeRes.Status != tools.StatusOK {

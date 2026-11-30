@@ -141,7 +141,9 @@ func PrepareSignalSeries(
 		Buy: sig.Buy, Sell: sig.Sell, BuyMerge: q.BuyMerge, SellMerge: q.SellMerge,
 		IncludeKeyLevels: true,
 	}.ProbeArgs(time.Now())
-	res := run(ctx, tools.CallRequest{Name: "probe_bot_signal_series", Arguments: args}, toolCtx)
+	res, plan := strategydev.FetchPreparedSeries(args, plan, func(a map[string]any) tools.Result {
+		return run(ctx, tools.CallRequest{Name: "probe_bot_signal_series", Arguments: a}, toolCtx)
+	})
 	if res.Status != tools.StatusOK || res.Data == nil {
 		return res
 	}
