@@ -39,10 +39,27 @@ func ApplyInboundPanelOpsToFlow(session *runtime.Session, flow *Flow) {
 }
 
 func signalDiagnoseEpisodeEvalOpts(flow *Flow) slots.EvaluateSignalEpisodesOptions {
+	enforceMarketTradeDirection(flow)
 	if flow != nil && flow.TradeDirection.LongOnlyEpisodeEval() {
 		return slots.EvaluateSignalEpisodesOptions{LongOnly: true}
 	}
 	return slots.EvaluateSignalEpisodesOptions{}
+}
+
+// enforceMarketTradeDirection keeps A-shares long only whatever the caller asked for.
+func enforceMarketTradeDirection(flow *Flow) {
+	if flow != nil && strategydev.IsLongOnlySymbol(flow.StockCode) {
+		flow.TradeDirection = runtime.TradeDirectionLongOnly
+	}
+}
+
+// evaluateFlowSignals scores a flow's series and attaches the evaluated window.
+func evaluateFlowSignals(flow *Flow, bars, buyMerged, sellMerged []any) slots.SignalEpisodeEval {
+	eval := slots.EvaluateSignalEpisodesWithOptions(bars, buyMerged, sellMerged, signalDiagnoseEpisodeEvalOpts(flow))
+	if flow != nil && flow.ProbeRaw != nil {
+		eval.Window = slots.EvalWindowFromAny(flow.ProbeRaw["window"])
+	}
+	return eval
 }
 
 // effectiveSignalDiagnoseBuyScoreDirection is the soft price-analysis buy intercept mode
@@ -105,6 +122,18 @@ func parseSignalDiagnoseOptsFromOptionsBag(raw map[string]any) *runtime.SignalDi
 		out.MonthsBack = int(v)
 	} else if v, ok := block["months_back"].(int); ok && v > 0 {
 		out.MonthsBack = v
+	}
+	if v, ok := block["server_pipeline"].(bool); ok {
+		out.ServerPipeline = v
+	}
+	if s, ok := block["code"].(string); ok {
+		out.Code = strings.TrimSpace(s)
+	}
+	if s, ok := block["stock_name"].(string); ok {
+		out.StockName = strings.TrimSpace(s)
+	}
+	if s, ok := block["period"].(string); ok {
+		out.Period = strings.TrimSpace(s)
 	}
 	if s, ok := block["panel_strategy_label"].(string); ok {
 		out.PanelStrategyLabel = strings.TrimSpace(s)

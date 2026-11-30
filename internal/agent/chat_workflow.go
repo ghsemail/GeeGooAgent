@@ -22,6 +22,11 @@ func (l *Loop) RunChatWorkflowTurn(
 	if l == nil || session == nil {
 		return runtime.TurnResult{}, false
 	}
+	step := session.StepCounter + 1
+	return l.chatWorkflowRunner().RunTurn(ctx, session, userText, toolCtx, step)
+}
+
+func (l *Loop) chatWorkflowRunner() *workflowchat.Runner {
 	composeLLM := l.effectiveSignalDiagnoseComposeLLM()
 	composeSource, composeDetail := "", ""
 	if l.resolveComposeBundle != nil {
@@ -42,8 +47,7 @@ func (l *Loop) RunChatWorkflowTurn(
 		cfg := l.signalDiagnoseLab()
 		runner.LabConfig = &cfg
 	}
-	step := session.StepCounter + 1
-	return runner.RunTurn(ctx, session, userText, toolCtx, step)
+	return runner
 }
 
 func activeWorkflowFragment(session *runtime.Session) ctxfrag.Fragment {

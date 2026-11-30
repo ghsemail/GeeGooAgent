@@ -19,7 +19,7 @@ func LabDetailChartBars(probeRaw map[string]any) []any {
 // EnsureProbeChartBarsForLab clamps probe bars in place when bars still span the full
 // lookback window (common on early probe persist before runner finalize).
 func EnsureProbeChartBarsForLab(probeRaw map[string]any, months int) {
-	if probeRaw == nil {
+	if probeRaw == nil || DiagnoseWindowApplied(probeRaw) {
 		return
 	}
 	months = CapMonthsBack(months)

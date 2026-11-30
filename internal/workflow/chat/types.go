@@ -118,6 +118,8 @@ type Flow struct {
 	DiagnoseUIKey         string `json:"diagnose_ui_key,omitempty"`
 	ProbeRaw            map[string]any `json:"probe_raw,omitempty"`
 	SignalEval          slots.SignalEpisodeEval `json:"signal_eval,omitempty"`
+	// PeriodKey is the requested evaluation period (1d, 3d, 1w, 2w, Nm).
+	PeriodKey           string                  `json:"period_key,omitempty"`
 	UsePriceAnalysisEpisodeFilter bool    `json:"use_price_analysis_episode_filter,omitempty"`
 	PriceAnalysisScoreThreshold   float64 `json:"price_analysis_score_threshold,omitempty"`
 	PriceAnalysisBuyScoreDirection strategydev.BuyScoreDirection `json:"price_analysis_buy_score_direction,omitempty"`

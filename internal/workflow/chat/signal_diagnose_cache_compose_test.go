@@ -69,6 +69,7 @@ func TestComposeSetsFallbackFields(t *testing.T) {
 		Template: SkillSignalDiagnose, MonthsBack: 3,
 		ProbeBuyHits: 1, ProbeSellHits: 1, ProbeBarCount: 10,
 		Strategies: []StrategyItem{{Frequency: "60m"}},
+		SignalEval: evalFixture(),
 	}
 	r := &Runner{ComposeLLM: nil}
 	text, err := r.synthesizeSignalDiagnoseJudgment(context.Background(), flow)

@@ -1,170 +1,202 @@
 package slots
 
-import "testing"
+import (
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+)
 
-func TestEvaluateSignalEpisodes_BuyUntilSell(t *testing.T) {
-	bars := []any{
-		map[string]any{"time": "t0", "close": 100.0, "high": 101.0, "low": 99.0},
-		map[string]any{"time": "t1", "close": 110.0, "high": 112.0, "low": 108.0},
-		map[string]any{"time": "t2", "close": 105.0, "high": 111.0, "low": 104.0},
-		map[string]any{"time": "t3", "close": 95.0, "high": 96.0, "low": 94.0},
-		map[string]any{"time": "t4", "close": 90.0, "high": 91.0, "low": 89.0},
+func closeBars(closes ...float64) []any {
+	out := make([]any, len(closes))
+	for i, c := range closes {
+		out[i] = map[string]any{"time": fmt.Sprintf("t%d", i), "close": c}
 	}
-	buyMerged := []any{1, 0, 0, 0, 0}
-	sellMerged := []any{0, 0, 0, -1, 0}
-	eval := EvaluateSignalEpisodes(bars, buyMerged, sellMerged)
-	if eval.BuyEpisodes.CompleteCount != 1 {
-		t.Fatalf("buy complete=%d want 1", eval.BuyEpisodes.CompleteCount)
+	return out
+}
+
+func merged(n, value int, idx ...int) []any {
+	out := make([]any, n)
+	for i := range out {
+		out[i] = 0
 	}
-	if len(eval.BuyDetails) != 1 || !eval.BuyDetails[0].Hit {
-		t.Fatalf("buy detail=%+v want hit", eval.BuyDetails[0])
+	for _, i := range idx {
+		out[i] = value
 	}
-	if eval.BuyDetails[0].HoldingBars != 2 {
-		t.Fatalf("holding=%d want 2 (t0->t2)", eval.BuyDetails[0].HoldingBars)
-	}
-	if eval.BuyDetails[0].SwingLow != 99.0 || eval.BuyDetails[0].SwingHigh != 112.0 {
-		t.Fatalf("strict swing=%v-%v want 99-112", eval.BuyDetails[0].SwingLow, eval.BuyDetails[0].SwingHigh)
+	return out
+}
+
+func near(t *testing.T, name string, got, want float64) {
+	t.Helper()
+	if math.Abs(got-want) > 0.00005 {
+		t.Fatalf("%s=%.6f want %.6f", name, got, want)
 	}
 }
 
-func TestEvaluateSignalEpisodes_MergesConsecutiveBuys(t *testing.T) {
-	bars := []any{
-		map[string]any{"time": "t0", "close": 100.0},
-		map[string]any{"time": "t1", "close": 101.0},
-		map[string]any{"time": "t2", "close": 99.0},
-		map[string]any{"time": "t3", "close": 98.0},
+// PLAN-v2 4.2 B: no sell yet, every buy is measured to the latest close.
+func TestPoints_UnclosedSharedLatestEndpoint(t *testing.T) {
+	bars := closeBars(100, 95, 90, 85, 80, 85)
+	eval := EvaluateSignalEpisodes(bars, merged(6, 1, 0, 2, 4), merged(6, -1))
+	if len(eval.BuyDetails) != 3 {
+		t.Fatalf("details=%d want 3", len(eval.BuyDetails))
 	}
-	buyMerged := []any{0, 1, 1, 0}
-	sellMerged := []any{0, 0, 0, -1}
-	eval := EvaluateSignalEpisodes(bars, buyMerged, sellMerged)
-	if len(eval.BuyDetails) != 1 {
-		t.Fatalf("details=%d want 1 merged episode", len(eval.BuyDetails))
+	for i, want := range []float64{-0.15, 85.0/90 - 1, 0.0625} {
+		ep := eval.BuyDetails[i]
+		if ep.Status != SegmentProvisional || ep.Complete || ep.EndIdx != 5 || ep.PathEndIdx != 5 {
+			t.Fatalf("segment %d=%+v", i, ep)
+		}
+		near(t, "return", ep.DirectionReturn, want)
 	}
-	if eval.BuyDetails[0].Hit {
-		t.Fatalf("expected miss 101->99 before sell")
-	}
-}
-
-func TestEvaluateSignalEpisodes_SellUntilBuy(t *testing.T) {
-	bars := []any{
-		map[string]any{"time": "t0", "close": 100.0},
-		map[string]any{"time": "t1", "close": 95.0},
-		map[string]any{"time": "t2", "close": 90.0},
-		map[string]any{"time": "t3", "close": 92.0},
-		map[string]any{"time": "t4", "close": 88.0},
-	}
-	buyMerged := []any{0, 0, 0, 1, 0}
-	sellMerged := []any{0, -1, 0, 0, 0}
-	eval := EvaluateSignalEpisodes(bars, buyMerged, sellMerged)
-	if eval.SellEpisodes.CompleteCount != 1 {
-		t.Fatalf("sell complete=%d want 1", eval.SellEpisodes.CompleteCount)
-	}
-	if len(eval.SellDetails) != 1 || !eval.SellDetails[0].Hit {
-		t.Fatalf("sell detail=%+v want hit (price down)", eval.SellDetails[0])
-	}
-	if eval.SellDetails[0].HoldingBars != 1 {
-		t.Fatalf("holding=%d want 1 (t1->t2)", eval.SellDetails[0].HoldingBars)
+	long := eval.Summary.Long
+	near(t, "sum", long.SumReturn, -0.1431)
+	near(t, "provisional", long.ProvisionalSum, long.SumReturn)
+	if long.ClosedCount != 0 || long.ProvisionalCount != 3 || long.EndingGroupCount != 1 || long.CorrectCount != 1 {
+		t.Fatalf("summary=%+v", long)
 	}
 }
 
-func TestEvaluateSignalEpisodes_IncompleteTail(t *testing.T) {
-	bars := []any{
-		map[string]any{"time": "t0", "close": 100.0, "high": 100.0, "low": 100.0},
-		map[string]any{"time": "t1", "close": 101.0, "high": 102.0, "low": 99.5},
+// PLAN-v2 4.2 C: three buys end at the sell-bar close, not the bar before it.
+func TestPoints_ClosedAtOppositeSignalClose(t *testing.T) {
+	bars := closeBars(100, 95, 90, 85, 80, 96, 88)
+	eval := EvaluateSignalEpisodes(bars, merged(7, 1, 0, 2, 4), merged(7, -1, 6))
+	for i, want := range []float64{-0.12, 88.0/90 - 1, 0.10} {
+		ep := eval.BuyDetails[i]
+		if ep.Status != SegmentClosed || !ep.Complete || ep.EndIdx != 6 || ep.OppositeIdx != 6 || ep.EndClose != 88 {
+			t.Fatalf("segment %d=%+v", i, ep)
+		}
+		near(t, "return", ep.DirectionReturn, want)
 	}
-	buyMerged := []any{0, 1}
-	sellMerged := []any{0, 0}
-	eval := EvaluateSignalEpisodes(bars, buyMerged, sellMerged)
-	if eval.BuyEpisodes.CompleteCount != 0 {
-		t.Fatalf("complete=%d want 0", eval.BuyEpisodes.CompleteCount)
+	long := eval.Summary.Long
+	near(t, "sum", long.SumReturn, -0.0422)
+	near(t, "positive+negative", long.PositiveSum+long.NegativeSum, long.SumReturn)
+	if long.CorrectCount != 1 || long.WrongCount != 2 || long.EvaluatedCount != 3 || long.EndingGroupCount != 1 {
+		t.Fatalf("summary=%+v", long)
 	}
-	if eval.BuyEpisodes.IncompleteCount != 1 {
-		t.Fatalf("incomplete=%d want 1", eval.BuyEpisodes.IncompleteCount)
+	// The sell sits on the latest bar: it is pending, adds nothing and leaves the rate alone.
+	short := eval.Summary.Short
+	if short.PendingCount != 1 || short.EvaluatedCount != 0 || short.SumReturn != 0 {
+		t.Fatalf("short=%+v", short)
 	}
-	if eval.BuyPathEpisodes.CompleteCount != 1 {
-		t.Fatalf("path complete=%d want 1", eval.BuyPathEpisodes.CompleteCount)
+	near(t, "combined", eval.Summary.Combined.SumReturn, long.SumReturn)
+}
+
+func TestPoints_ConsecutiveBarsAreEachAPoint(t *testing.T) {
+	bars := closeBars(100, 101, 102, 99, 98)
+	eval := EvaluateSignalEpisodes(bars, merged(5, 1, 0, 1, 2), merged(5, -1, 3, 4))
+	if len(eval.BuyDetails) != 3 || len(eval.SellDetails) != 2 {
+		t.Fatalf("buy=%d sell=%d want 3/2", len(eval.BuyDetails), len(eval.SellDetails))
 	}
-	if len(eval.BuyDetails) != 1 || !eval.BuyDetails[0].PathEvaluable {
-		t.Fatalf("path evaluable=%+v", eval.BuyDetails[0])
+	if eval.Summary.BuyMarkers != 3 || eval.Summary.SellMarkers != 2 || eval.Summary.InvalidPoints != 0 {
+		t.Fatalf("markers=%+v", eval.Summary)
 	}
-	if eval.BuyDetails[0].PathEndReason != pathEndOpenTail {
-		t.Fatalf("reason=%q", eval.BuyDetails[0].PathEndReason)
+	for _, ep := range eval.BuyDetails {
+		if ep.EndIdx != 3 {
+			t.Fatalf("shared ending: %+v", ep)
+		}
 	}
 }
 
-func TestEvaluateSignalEpisodesWithOptions_LongOnly(t *testing.T) {
-	bars := []any{
-		map[string]any{"time": "t0", "close": 100.0, "high": 101.0, "low": 99.0},
-		map[string]any{"time": "t1", "close": 110.0, "high": 112.0, "low": 108.0},
-		map[string]any{"time": "t2", "close": 105.0, "high": 111.0, "low": 104.0},
-		map[string]any{"time": "t3", "close": 95.0, "high": 96.0, "low": 94.0},
-		map[string]any{"time": "t4", "close": 90.0, "high": 91.0, "low": 89.0},
+func TestPoints_NextBarOppositeKeepsMove(t *testing.T) {
+	eval := EvaluateSignalEpisodes(closeBars(100, 110, 111), merged(3, 1, 0), merged(3, -1, 1))
+	ep := eval.BuyDetails[0]
+	if ep.EndIdx != 1 || ep.HoldingBars != 1 || !ep.Hit {
+		t.Fatalf("segment=%+v", ep)
 	}
-	buyMerged := []any{1, 0, 0, 0, 0}
-	sellMerged := []any{0, 0, 0, -1, 0}
+	near(t, "return", ep.DirectionReturn, 0.10)
+}
 
-	both := EvaluateSignalEpisodes(bars, buyMerged, sellMerged)
-	longOnly := EvaluateSignalEpisodesWithOptions(bars, buyMerged, sellMerged, EvaluateSignalEpisodesOptions{LongOnly: true})
+func TestPoints_LatestBarPending(t *testing.T) {
+	eval := EvaluateSignalEpisodes(closeBars(100, 110), merged(2, 1, 0, 1), merged(2, -1))
+	if len(eval.BuyDetails) != 2 {
+		t.Fatalf("details=%d", len(eval.BuyDetails))
+	}
+	last := eval.BuyDetails[1]
+	if last.Status != SegmentPending || last.PathEvaluable || last.DirectionReturn != 0 || last.Hit {
+		t.Fatalf("pending=%+v", last)
+	}
+	long := eval.Summary.Long
+	if long.TotalCount != 2 || long.PendingCount != 1 || long.EvaluatedCount != 1 || long.CorrectRate != 1 {
+		t.Fatalf("summary=%+v", long)
+	}
+	if long.ClosedCount+long.ProvisionalCount+long.PendingCount != long.TotalCount {
+		t.Fatalf("counts do not reconcile: %+v", long)
+	}
+	near(t, "sum", long.SumReturn, 0.10)
+}
 
-	if longOnly.BuyEpisodes.CompleteCount != both.BuyEpisodes.CompleteCount {
-		t.Fatalf("buy complete long=%d both=%d", longOnly.BuyEpisodes.CompleteCount, both.BuyEpisodes.CompleteCount)
+func TestPoints_ShortSideSymmetric(t *testing.T) {
+	eval := EvaluateSignalEpisodes(closeBars(100, 105, 110, 90), merged(4, 1, 3), merged(4, -1, 0, 1, 2))
+	if len(eval.SellDetails) != 3 {
+		t.Fatalf("sell=%d", len(eval.SellDetails))
 	}
-	if len(longOnly.BuyDetails) != 1 || !longOnly.BuyDetails[0].Complete {
-		t.Fatalf("buy should complete on sell opposite: %+v", longOnly.BuyDetails)
-	}
-	if longOnly.BuyDetails[0].HoldingBars != both.BuyDetails[0].HoldingBars {
-		t.Fatalf("holding long=%d both=%d", longOnly.BuyDetails[0].HoldingBars, both.BuyDetails[0].HoldingBars)
-	}
-	if len(longOnly.SellDetails) != 0 || longOnly.SellEpisodes.CompleteCount != 0 {
-		t.Fatalf("sell side should be empty: details=%d complete=%d", len(longOnly.SellDetails), longOnly.SellEpisodes.CompleteCount)
-	}
-	if longOnly.SellPathEpisodes.CompleteCount != 0 {
-		t.Fatalf("sell path should be empty")
-	}
-	sellBars := []any{
-		map[string]any{"time": "t0", "close": 100.0},
-		map[string]any{"time": "t1", "close": 95.0},
-		map[string]any{"time": "t2", "close": 90.0},
-		map[string]any{"time": "t3", "close": 92.0},
-		map[string]any{"time": "t4", "close": 88.0},
-	}
-	sellBuy := []any{0, 0, 0, 1, 0}
-	sellSell := []any{0, -1, 0, 0, 0}
-	bothSell := EvaluateSignalEpisodes(sellBars, sellBuy, sellSell)
-	longOnlySell := EvaluateSignalEpisodesWithOptions(sellBars, sellBuy, sellSell, EvaluateSignalEpisodesOptions{LongOnly: true})
-	if bothSell.SellEpisodes.CompleteCount != 1 {
-		t.Fatalf("both sell complete=%d want 1", bothSell.SellEpisodes.CompleteCount)
-	}
-	if len(longOnlySell.SellDetails) != 0 {
-		t.Fatalf("long_only sell details=%d", len(longOnlySell.SellDetails))
+	short := eval.Summary.Short
+	near(t, "short sum", short.SumReturn, (1-90.0/100)+(1-90.0/105)+(1-90.0/110))
+	if short.CorrectCount != 3 || short.ClosedCount != 3 || short.EndingGroupCount != 1 {
+		t.Fatalf("short=%+v", short)
 	}
 }
 
-func TestEvaluateSignalEpisodes_PathUntilNextBuy(t *testing.T) {
-	bars := []any{
-		map[string]any{"time": "t0", "close": 100.0, "high": 100.0, "low": 100.0},
-		map[string]any{"time": "t1", "close": 110.0, "high": 112.0, "low": 99.0},
-		map[string]any{"time": "t2", "close": 105.0, "high": 106.0, "low": 104.0},
-		map[string]any{"time": "t3", "close": 108.0, "high": 109.0, "low": 107.0},
+// CN long-only: sells close buys but are never scored.
+func TestPoints_LongOnlySellsCloseButAreNotScored(t *testing.T) {
+	bars := closeBars(100, 95, 90, 85, 80, 96, 88)
+	eval := EvaluateSignalEpisodesWithOptions(bars, merged(7, 1, 0, 2, 4), merged(7, -1, 5), EvaluateSignalEpisodesOptions{LongOnly: true})
+	if len(eval.SellDetails) != 0 || eval.Summary.Short != nil || eval.Summary.Scope != SignalScopeLongOnly {
+		t.Fatalf("sell scored in long only: %+v", eval.Summary)
 	}
-	buyMerged := []any{1, 0, 0, 1}
-	sellMerged := []any{0, 0, 0, 0}
-	eval := EvaluateSignalEpisodes(bars, buyMerged, sellMerged)
-	if eval.BuyEpisodes.IncompleteCount != 2 {
-		t.Fatalf("strict incomplete=%d want 2", eval.BuyEpisodes.IncompleteCount)
+	if eval.Summary.UnscoredSellMarkers != 1 || eval.Summary.InvalidPoints != 0 {
+		t.Fatalf("markers=%+v", eval.Summary)
 	}
-	if eval.BuyPathEpisodes.CompleteCount != 2 {
-		t.Fatalf("path count=%d want 2", eval.BuyPathEpisodes.CompleteCount)
+	for _, ep := range eval.BuyDetails {
+		if !ep.Complete || ep.EndIdx != 5 {
+			t.Fatalf("sell must close buy: %+v", ep)
+		}
 	}
-	first := eval.BuyDetails[0]
-	if first.PathEndReason != pathEndNextSame || first.PathEndIdx != 2 {
-		t.Fatalf("first path=%+v", first)
-	}
-	if first.PeakReturn <= 0 {
-		t.Fatalf("peak return=%v", first.PeakReturn)
-	}
-	if first.MaxDrawdownFromPeak <= 0 {
-		t.Fatalf("max dd=%v", first.MaxDrawdownFromPeak)
+	near(t, "combined=long", eval.Summary.Combined.SumReturn, eval.Summary.Long.SumReturn)
+	facts := FormatAccuracyFacts(eval.Summary)
+	if !strings.Contains(facts, "long only") || strings.Contains(facts, "做空：") {
+		t.Fatalf("facts=%s", facts)
 	}
 }
 
+func TestPoints_EndingGroupConcentrationReconciles(t *testing.T) {
+	bars := closeBars(100, 100, 120, 100, 98)
+	eval := EvaluateSignalEpisodes(bars, merged(5, 1, 0, 1, 3), merged(5, -1, 2))
+	long := eval.Summary.Long
+	if long.EndingGroupCount != 2 || long.LargestGroupCount != 2 {
+		t.Fatalf("groups=%+v", long)
+	}
+	near(t, "largest", long.LargestGroupSum, 0.40)
+	near(t, "ex largest", long.SumExLargestGroup, -0.02)
+	total := 0.0
+	for _, g := range eval.Summary.Groups {
+		if g.Side == "buy" {
+			total += g.SumReturn
+		}
+	}
+	near(t, "group subtotals", total, long.SumReturn)
+	near(t, "closed+provisional", long.ClosedSum+long.ProvisionalSum, long.SumReturn)
+}
+
+func TestPoints_SameBarOppositeFlaggedAndDoesNotClose(t *testing.T) {
+	eval := EvaluateSignalEpisodes(closeBars(100, 110), merged(2, 1, 0), merged(2, -1, 0))
+	ep := eval.BuyDetails[0]
+	if !ep.SameBarOpposite || ep.Status != SegmentProvisional {
+		t.Fatalf("segment=%+v", ep)
+	}
+	if eval.Summary.SameBarPoints != 2 {
+		t.Fatalf("same bar=%d", eval.Summary.SameBarPoints)
+	}
+}
+
+func TestPoints_ExcursionIgnoresSignalBarRange(t *testing.T) {
+	bars := []any{
+		map[string]any{"time": "t0", "close": 100.0, "high": 150.0, "low": 50.0},
+		map[string]any{"time": "t1", "close": 105.0, "high": 108.0, "low": 99.0},
+	}
+	ep := EvaluateSignalEpisodes(bars, []any{1, 0}, []any{0, 0}).BuyDetails[0]
+	near(t, "peak", ep.PeakReturn, 0.08)
+	near(t, "adverse", ep.MaxDrawdownFromEntry, 0.01)
+	if ep.PathSwingLow != 99 || ep.PathSwingHigh != 108 {
+		t.Fatalf("swing=%v-%v", ep.PathSwingLow, ep.PathSwingHigh)
+	}
+}

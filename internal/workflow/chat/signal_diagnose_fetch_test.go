@@ -20,7 +20,7 @@ func TestApplySignalDiagnoseSeriesDataProbeOnly(t *testing.T) {
 		"sell_merged": []any{0, -1},
 	}
 	res := tools.Result{Status: tools.StatusOK, Data: data}
-	applySignalDiagnoseSeriesData(flow, res, 1, nil, nil, false)
+	applySignalDiagnoseSeriesData(flow, res, strategydev.ResolveDiagnosePeriod("1m", 0), strategydev.DiagnoseFetchPlan{}, false)
 	if flow.DiagnoseMergedAtProbe {
 		t.Fatal("probe-only apply must not set merged flag")
 	}

@@ -26,9 +26,9 @@ trigger_modes: chat
 4. **resolve_symbol**：**search_code** → 标准 `code`。
 5. **run_probe**：**probe_bot_signal_series**（使用**已确认的 frequency**；`include_key_levels` / `key_levels_mode=series` 默认；`months_back` 按诊断窗，通常 3，或面板指定值）。
 6. **（可选）fetch_key_levels**：probe 未带回关键价位时 **get_key_levels**。
-7. **evaluate_accuracy**：在 probe 结果上按 SKILL 内 Episode 规则理解 Strict/Path（展示用；Go 工具已算好字段）。
+7. **evaluate_accuracy**：由服务端确定性完成（规则 `signal_points_v2`）。每个信号 K 都是一个点；已闭合段终点为反向信号 K 收盘；未闭合段统一算到最新评价 K 收盘（暂定）；最新一根上的点为待观察。不要自行计算任何收益或命中率。
 8. **build_detail**：**diagnose_bot_signal_series**（同一 code、**已确认的 frequency**、buy_signal、months_back）。
-9. **diag_compose**：用主模型根据 probe + diagnose + price_analysis 写综合判断 Markdown（勿编造 probe 未返回的数据）。
+9. **diag_compose**：只讨论**信号准确性**，数字只能原样引用 probe 结果里的 `signal_accuracy_facts`（含范围、已闭合/暂定、结束分组集中度）。没有 `signal_accuracy_facts` 或其说明无可评价信号段时，**不要给出任何表现结论**。不得评价账户收益、可交易性或给出交易建议。
 10. **diag_save_kb**：**save_strategy_knowledge** → 信号诊断目录；记录返回的 knowledge id。
 11. **summarize**：向用户输出 Markdown 诊断报告（含知识库 id）。
 12. **Monday 仪表盘**：probe / diagnose / diag_compose 完成后**无需**再调 **emit_workflow_card** 交付结果。服务端在工具成功返回后自动 Persist **`SignalDiagnoseResult`** 到会话 store；Monday 在 chat turn 结束后 **`POST /v1/signal-diagnose/result`**（`session_id`，可选 `run_id`）读取 `chart_probe`、`signal_eval`、`eval_judgment`、`lab`。`emit_workflow_card` 仅遗留可选，**不是**主路径。
@@ -46,6 +46,10 @@ trigger_modes: chat
 ## K 线关键价位参考线
 
 - probe 传 `key_levels_mode=series`（默认 `key_levels_align=daily`），六档与 bars 等长；策略开发页 K 线展示买段 `support_high` / 卖段 `resist_low` 阶梯线。
+
+## Monday 面板
+
+策略开发面板带 `server_pipeline: true` 时由服务端直接执行（不经 LLM 选择工具参数）。
 
 ## 价格分析 Episode 门控（默认关 / 软标注）
 

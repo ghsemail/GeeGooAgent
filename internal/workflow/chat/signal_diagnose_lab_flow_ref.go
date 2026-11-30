@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/ghsemail/GeeGooAgent/internal/slots"
 	"github.com/ghsemail/GeeGooAgent/internal/tools"
 	"github.com/ghsemail/GeeGooAgent/internal/workflow/strategydev"
 )
@@ -28,10 +27,11 @@ func populateFlowLabSummariesFromProbe(flow *Flow) {
 	}
 	freq := probeFrequency(flow)
 	if flow.SignalEval.Method == "" {
-		flow.SignalEval = slots.EvaluateSignalEpisodesWithOptions(bars, buyMerged, sellMerged, signalDiagnoseEpisodeEvalOpts(flow))
+		flow.SignalEval = evaluateFlowSignals(flow, bars, buyMerged, sellMerged)
 	}
 	patIn := strategydev.NewKlinePatternDisplayInputForDiagnose(true, freq, bars, flow.ProbeRaw, nil)
 	strategydev.EnrichSignalEpisodeEvalKlineDisplayLight(&flow.SignalEval, patIn)
+	enforceMarketTradeDirection(flow)
 	longOnly := flow.TradeDirection.LongOnlyEpisodeEval()
 	fromEval := strategydev.BuildLabCardSummariesFromEval(flow.SignalEval, patIn.PatternHits, "", longOnly)
 	fromMerged := strategydev.BuildLabCardSummariesFromMerged(bars, buyMerged, sellMerged, patIn.PatternHits, "", longOnly)

@@ -395,6 +395,7 @@ func resultFromFlow(rt *runtime.Session, chat *chatsession.ChatSession, flow *Fl
 		ent.ChartProbe = cp
 		ent.SignalEval = eval
 	}
+	enforceMarketTradeDirection(flow)
 	ensureDiagnoseRunIDOnFlow(flow, chat, rt)
 	if flow.RunID != "" {
 		ent.RunID = flow.RunID
@@ -598,6 +599,10 @@ func SignalDiagnoseResultReadyEnvelope(chat *chatsession.ChatSession, resultKey 
 func FinalizeSignalDiagnoseResultFromSession(rt *runtime.Session, chat *chatsession.ChatSession) string {
 	if rt == nil {
 		return ""
+	}
+	if key := strings.TrimSpace(rt.SignalDiagnoseFinalResultKey); key != "" {
+		rt.SignalDiagnoseFinalResultKey = ""
+		return key
 	}
 	flow := LoadFromSession(rt)
 	if flow == nil || canonicalSkill(flow.Template) != SkillSignalDiagnose {

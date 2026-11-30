@@ -5,7 +5,6 @@ import (
 
 	"github.com/ghsemail/GeeGooAgent/internal/llm"
 	"github.com/ghsemail/GeeGooAgent/internal/slots"
-	"github.com/ghsemail/GeeGooAgent/internal/workflow/strategydev"
 )
 
 // BenchmarkComposeFlow is a representative flow for compose latency benchmarks (AAPL-like).
@@ -43,24 +42,34 @@ func BuildSignalDiagnoseComposeMessages(flow *Flow) []llm.Message {
 	}
 }
 
+// signalDiagnoseComposeFacts is the computed input of the commentary: window, direction
+// scope, closed/provisional split, accuracy figures and ending-group concentration.
+func signalDiagnoseComposeFacts(flow *Flow) string {
+	if flow == nil {
+		return ""
+	}
+	facts := slots.FormatAccuracyFacts(flow.SignalEval.Summary)
+	if flow.SignalEval.Window != nil {
+		facts = flow.SignalEval.Window.Describe() + "\n" + facts
+	}
+	return facts
+}
+
 func buildSignalDiagnoseComposeUserPrompt(flow *Flow, label, freq string) string {
 	longOnlyNote := ""
 	if flow.TradeDirection.LongOnlyEpisodeEval() {
-		longOnlyNote = "\ntrade_direction=long_only（只做多；probe 卖次为平多卖出信号，勿表述为做空 Episode 或「卖出触发 N 次」暗示开空）"
+		longOnlyNote = "\n范围提示：仅做多（long only）。不要评价卖点对下跌的预测，也不要表述为做空。"
 	}
-	return fmt.Sprintf(`请用完整、正式的中文写信号诊断评价（可分段落，勿编造数字；不要输出英文推理或草稿，只输出最终中文正文）：
+	return fmt.Sprintf(`请用完整、正式的中文写信号点准确性评价（可分段落；不要输出英文推理或草稿，只输出最终中文正文）。
 
-策略 %s（%s）· %s %s · %s / %d月
-probe %s（%d根K）
-diagnose：%s — %s
-Episode：%s%s`,
-		label, flow.CatalogType,
+策略 %s · %s %s · %s
+计算结果（%s）：
+%s%s`,
+		label,
 		flow.StockName, flow.StockCode,
-		freq, flow.MonthsBack,
-		strategydev.SignalDiagnoseProbeHitLine(flow.TradeDirection.LongOnlyEpisodeEval(), flow.ProbeBuyHits, flow.ProbeSellHits),
-		flow.ProbeBarCount,
-		flow.DiagnoseVerdict, flow.DiagnoseSummary,
-		slots.FormatEvalMetricsJSON(flow.SignalEval),
+		freq,
+		flow.SignalEval.Method,
+		signalDiagnoseComposeFacts(flow),
 		longOnlyNote,
 	)
 }

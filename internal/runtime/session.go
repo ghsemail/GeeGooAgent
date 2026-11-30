@@ -77,6 +77,10 @@ type Session struct {
 	PendingStrategyDevOpts *StrategyDevOpts
 	// InboundQueueWait is time spent waiting on chatMu before this turn started (not persisted).
 	InboundQueueWait time.Duration
+	// SignalDiagnoseTurn marks the current turn as a signal diagnose (not persisted).
+	SignalDiagnoseTurn bool `json:"-"`
+	// SignalDiagnoseFinalResultKey is set by the workflow runner once its final result is persisted.
+	SignalDiagnoseFinalResultKey string `json:"-"`
 	// SignalDiagnoseResultReadySSE is set when Finalize Persist succeeds this sync (chat stream emits once; not persisted).
 	SignalDiagnoseResultReadySSE map[string]any `json:"-"`
 }
@@ -104,6 +108,12 @@ type SignalDiagnoseUIPending struct {
 
 // SignalDiagnoseOpts configures optional signal_diagnose workflow behavior for one turn.
 type SignalDiagnoseOpts struct {
+	// ServerPipeline asks for the deterministic server run (no LLM tool choices); needs Code.
+	ServerPipeline bool   `json:"server_pipeline,omitempty"`
+	Code           string `json:"code,omitempty"`
+	StockName      string `json:"stock_name,omitempty"`
+	// Period is the requested evaluation period: 1d, 3d, 1w, 2w, 1m, 3m.
+	Period string `json:"period,omitempty"`
 	// UsePriceAnalysisEpisodeFilter nil = default off (soft annotate); true = hard mask before episode eval.
 	UsePriceAnalysisEpisodeFilter *bool `json:"use_price_analysis_episode_filter,omitempty"`
 	// PriceAnalysisScoreThreshold nil = default 0 for hard gate buy/sell score cutoffs.

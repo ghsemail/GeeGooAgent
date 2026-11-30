@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -136,6 +138,11 @@ func (r *Runner) synthesizeSignalDiagnoseJudgment(ctx context.Context, flow *Flo
 		}
 		recordPhaseGauge(flow, "diag_compose:max_tokens", int64(maxTok))
 	}
+	// Without computed metrics there is nothing to judge: show no performance verdict.
+	if flow == nil || !flow.SignalEval.HasEvaluatedSegments() {
+		recordPhaseGauge(flow, "diag_compose:no_metrics", 1)
+		return "", nil
+	}
 	label := strategyDisplayLabel(flow)
 	freq := "-"
 	if len(flow.Strategies) > 0 && flow.Strategies[0].Frequency != "" {
@@ -167,18 +174,15 @@ func (r *Runner) synthesizeSignalDiagnoseJudgment(ctx context.Context, flow *Flo
 			flow.ComposeReasoningDebug = truncateRunes(flow.ComposeReasoningDebug+reason, maxComposeReasoningDebugRunes)
 		}
 		if streamer, ok := r.ComposeLLM.(llm.Streamer); ok {
+			// Partial text is not published: it is shown only after the grounding check.
 			state := newComposeStreamState()
 			state.acc.OnThinking = func(s string) { appendReasoningDebug(s) }
-			pub := startComposeStreamPublisher(composeCtx, r, flow, state)
 			resp, err := streamer.ChatStream(composeCtx, msgs, nil, 0, maxTok, func(delta llm.StreamDelta) {
 				state.ingestDelta(delta, appendReasoningDebug)
 			})
-			if pub != nil {
-				pub.finish()
-			}
 			doc, _, _, _, _ := state.snapshot()
 			if text, ok := finalizeLLMComposeAnswer(flow, doc, resp, err, composeCtx); ok {
-				return text, nil
+				return r.groundedJudgment(flow, text)
 			}
 			return r.composeFallbackJudgment(flow, fmt.Errorf("compose stream: %w", err))
 		}
@@ -197,7 +201,7 @@ func (r *Runner) synthesizeSignalDiagnoseJudgment(ctx context.Context, flow *Flo
 			rendered = llm.RenderComposeSectionDocument(llm.ParseComposeSectionBodies(raw))
 		}
 		if text, ok := finalizeLLMComposeAnswer(flow, rendered, resp, err, composeCtx); ok {
-			return text, nil
+			return r.groundedJudgment(flow, text)
 		}
 		return r.composeFallbackJudgment(flow, err)
 	}
@@ -265,47 +269,64 @@ func markComposeDeadline(flow *Flow, err error, composeCtx context.Context) bool
 }
 
 func signalDiagnoseJudgmentSystemPrompt() string {
-	return "你是 GeeGoo 量化策略诊断助手。只输出中文正文，不要 Markdown 标题、不要英文推理。\n" +
+	return "你是 GeeGoo 信号点准确性诊断助手。只输出中文正文，不要 Markdown 标题、不要英文推理。\n" +
+		"只讨论买卖信号点的准确性。不得评价账户收益、持仓、可交易性、回测表现或给出交易建议。\n" +
+		"只能引用用户消息「计算结果」中出现的百分数，原样引用，不得换算、相加或自行推算；数量同样只引用给出的数量。\n" +
+		"信号涨跌幅累计是各段相加、可重叠的数值，不是账户收益；单看累计不能代表正确次数。\n" +
 		"必须按四段输出，段与段之间用分隔符标记（分隔符独占一行）：\n" +
-		"[[S1]]\n（信号触发情况正文）\n[[S2]]\n（probe 与命中率正文）\n[[S3]]\n（Episode 与风险正文）\n[[S4]]\n（综合评价正文）\n" +
+		"[[S1]]\n（信号点数量与评价范围）\n[[S2]]\n（正确率与涨跌幅累计）\n[[S3]]\n（暂定结果、结束分组集中度与数据限制）\n[[S4]]\n（信号准确性结论）\n" +
 		"不要输出 ### 标题；只写各段正文。段内单换行视为同一段，可多段空行。"
 }
 
-func fallbackSignalDiagnoseJudgment(flow *Flow) string {
-	buy := flow.SignalEval.BuyEpisodes
-	sell := flow.SignalEval.SellEpisodes
-	var b strings.Builder
-	fmt.Fprintf(&b, "基于 %d 个月 probe 与 Episode 评价（至反向信号）：", flow.MonthsBack)
-	pathBuy := flow.SignalEval.BuyPathEpisodes
-	pathSell := flow.SignalEval.SellPathEpisodes
-	if buy.CompleteCount+sell.CompleteCount == 0 {
-		if pathBuy.CompleteCount+pathSell.CompleteCount == 0 {
-			b.WriteString("可评价样本不足，建议延长回溯或换周期后再评。")
-			return strings.TrimSpace(b.String())
+var judgmentPercentPattern = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*[%％]`)
+
+// judgmentPercentagesGrounded reports whether every percentage quoted in text equals one
+// in the computed facts, allowing only rounding to fewer decimals (sign is not compared).
+func judgmentPercentagesGrounded(text, facts string) bool {
+	var known []float64
+	for _, m := range judgmentPercentPattern.FindAllStringSubmatch(facts, -1) {
+		if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+			known = append(known, v)
 		}
-		fmt.Fprintf(&b, " strict 无闭合段（常见：仅买不卖）。")
 	}
-	if buy.CompleteCount > 0 {
-		fmt.Fprintf(&b, " 买入 %d 段闭合 episode 命中率 %.0f%%（均收益 %s）。",
-			buy.CompleteCount, buy.HitRate*100, slots.FormatPct(buy.AvgReturn))
+	for _, m := range judgmentPercentPattern.FindAllStringSubmatch(text, -1) {
+		v, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			return false
+		}
+		decimals := 0
+		if dot := strings.IndexByte(m[1], '.'); dot >= 0 {
+			decimals = len(m[1]) - dot - 1
+		}
+		tolerance := 0.5*math.Pow(10, -float64(decimals)) + 1e-9
+		found := false
+		for _, k := range known {
+			if math.Abs(k-v) <= tolerance {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
 	}
-	if sell.CompleteCount > 0 && !flow.TradeDirection.LongOnlyEpisodeEval() {
-		fmt.Fprintf(&b, " 卖出 %d 段闭合 episode 命中率 %.0f%%（均收益 %s）。",
-			sell.CompleteCount, sell.HitRate*100, slots.FormatPct(sell.AvgReturn))
+	return true
+}
+
+func (r *Runner) groundedJudgment(flow *Flow, text string) (string, error) {
+	if judgmentPercentagesGrounded(text, signalDiagnoseComposeFacts(flow)) {
+		return text, nil
 	}
-	if buy.IncompleteCount+sell.IncompleteCount > 0 {
-		fmt.Fprintf(&b, " strict 另有 %d 段未闭合。", buy.IncompleteCount+sell.IncompleteCount)
+	recordPhaseGauge(flow, "diag_compose:ungrounded_number", 1)
+	return r.composeFallbackJudgment(flow, errors.New("commentary quoted a number not in the computed metrics"))
+}
+
+// fallbackSignalDiagnoseJudgment is the rule summary: the computed figures and nothing else.
+func fallbackSignalDiagnoseJudgment(flow *Flow) string {
+	if flow == nil || !flow.SignalEval.HasEvaluatedSegments() {
+		return ""
 	}
-	if pathBuy.CompleteCount > 0 {
-		fmt.Fprintf(&b, " Path 买入 %d 段命中率 %.0f%%（均 peak %s，均 maxDD %s）。",
-			pathBuy.CompleteCount, pathBuy.HitRate*100, slots.FormatPct(pathBuy.AvgPeakReturn), slots.FormatPct(pathBuy.AvgMaxDrawdown))
-	}
-	if pathSell.CompleteCount > 0 && !flow.TradeDirection.LongOnlyEpisodeEval() {
-		fmt.Fprintf(&b, " Path 卖出 %d 段命中率 %.0f%%。",
-			pathSell.CompleteCount, pathSell.HitRate*100)
-	}
-	b.WriteString(" 未配置 LLM 时为规则摘要，完整判断请配置 ComposeLLM。")
-	return strings.TrimSpace(b.String())
+	return "规则摘要（面板计算值，仅说明信号准确性）：\n" + signalDiagnoseComposeFacts(flow)
 }
 
 func assembleSignalDiagnoseDoc(flow *Flow, judgment string) string {
@@ -319,6 +340,9 @@ func assembleSignalDiagnoseDoc(flow *Flow, judgment string) string {
 	appendKlineOverviewSection(&b, flow)
 	appendSignalEvalSectionForFlow(&b, flow)
 	appendEpisodeDetailSectionsForFlow(&b, flow)
+	if strings.TrimSpace(judgment) == "" {
+		judgment = "无可评价的信号段，不给出表现结论。"
+	}
 	fmt.Fprintf(&b, "\n### Agent 评价\n\n%s\n", strings.TrimSpace(judgment))
 	appendDiagnoseRuleDetails(&b, flow.DiagnoseRaw)
 	if skipSignalDiagnoseKB() {
@@ -390,14 +414,12 @@ func renderSignalDiagnoseFactsEx(flow *Flow, compact bool) string {
 }
 
 func appendSignalEvalMethodology(b *strings.Builder) {
-	fmt.Fprintf(b, "\n### 命中率与有效性怎么算\n\n")
-	fmt.Fprintf(b, "1. **Strict（闭环）**：买段 → 下一**卖**前一根 K；卖段 → 下一**买**前一根。仅闭合段计入 strict 命中率。\n")
-	fmt.Fprintf(b, "2. **Path（诊断）**：若无反向信号，则截到**下一同向买/卖**前一根；最后一段截到样本末（`open_tail`）。\n")
-	fmt.Fprintf(b, "3. **Path 指标**：段内最高价涨幅 `peak_return`、自入场/自高点 `max_drawdown`（用 high/low）。\n")
-	fmt.Fprintf(b, "4. **命中**：买段方向收益 > 0；卖段 < 0（卖段方向收益取反便于阅读）。\n")
-	fmt.Fprintf(b, "5. **仅买无卖**时请看 **Path 汇总**，strict 命中率可能为 N/A。\n")
-	fmt.Fprintf(b, "6. **结构截断（可选）**：买/卖 Strict 段按配置的参考线（默认买 `support_high`、卖 `resist_low`）逐 K 与 **as-of 该 bar 的 Key Level 序列**比较提前结束（probe `key_levels_series`，默认按日对齐重算，无未来函数）。\n")
-	fmt.Fprintf(b, "7. **价格分析门控（默认关 / 软标注）**：默认逐条计算多周期价格分析与综合分（`price_score`），标注「本会拦截」，不掩码；开启 `use_price_analysis_episode_filter` 时按综合分阈值（默认 0，可配 `price_analysis_score_threshold`）硬拦截，不再要求信号周期必须「上涨」。\n")
+	fmt.Fprintf(b, "\n### 信号准确性怎么算（%s）\n\n", slots.SignalEvalMethodPoints)
+	fmt.Fprintf(b, "1. 每个带买/卖信号的 K 线都是一个信号点，连续信号不合并。\n")
+	fmt.Fprintf(b, "2. **已闭合**：自信号点 K 收盘，到其后第一个反向信号 K 的收盘。\n")
+	fmt.Fprintf(b, "3. **暂定**：尚无反向信号时统一算到最新评价 K 收盘，计入累计。**待观察**：最新一根上的信号点，按 0 计入累计，不进正确率与均值。\n")
+	fmt.Fprintf(b, "4. 做多收益 = 终点/起点 - 1；做空收益 = 1 - 终点/起点；大于 0 为正确。不计手续费与滑点。\n")
+	fmt.Fprintf(b, "5. 信号涨跌幅累计为各段相加、可重叠，非账户收益，也不是回测。\n")
 }
 
 func appendSignalEvalSection(b *strings.Builder, eval slots.SignalEpisodeEval) {
@@ -412,39 +434,17 @@ func appendSignalEvalSectionForFlow(b *strings.Builder, flow *Flow) {
 }
 
 func appendSignalEvalSectionEx(b *strings.Builder, eval slots.SignalEpisodeEval, longOnly bool) {
-	fmt.Fprintf(b, "\n### 汇总 · Strict（%s · 至反向信号）\n\n", eval.Method)
-	fmt.Fprintf(b, "| 方向 | 闭合段 | 未闭合 | 命中/闭合 | 命中率 | 均方向收益 | 中位方向收益 | 均持有K线 | 中位持有K线 |\n")
-	fmt.Fprintf(b, "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
-	writeEvalRow(b, "买入", eval.BuyEpisodes)
-	if !longOnly {
-		writeEvalRow(b, "卖出", eval.SellEpisodes)
+	fmt.Fprintf(b, "\n### 信号准确性汇总（%s）\n\n", eval.Method)
+	if eval.Window != nil {
+		fmt.Fprintf(b, "- %s\n", eval.Window.Describe())
 	}
-	fmt.Fprintf(b, "\n### 汇总 · Path（诊断：至下一同向或样本末）\n\n")
-	fmt.Fprintf(b, "| 方向 | 段数 | 命中/段 | 命中率 | 均方向收益 | 均 peak | 均 maxDD(自高点) | 均持有K线 |\n")
-	fmt.Fprintf(b, "| --- | --- | --- | --- | --- | --- | --- | --- |\n")
-	writePathEvalRow(b, "买入", eval.BuyPathEpisodes)
-	if !longOnly {
-		writePathEvalRow(b, "卖出", eval.SellPathEpisodes)
+	if !eval.HasEvaluatedSegments() {
+		b.WriteString("- 无可评价的信号段。\n")
+		return
 	}
-}
-
-func writeEvalRow(b *strings.Builder, label string, m slots.SignalEpisodeMetrics) {
-	hit := "-"
-	ratio := "-"
-	avg := "-"
-	med := "-"
-	avgHold := "-"
-	medHold := "-"
-	if m.CompleteCount > 0 {
-		hit = fmt.Sprintf("%d/%d", m.HitCount, m.CompleteCount)
-		ratio = fmt.Sprintf("%.0f%%", m.HitRate*100)
-		avg = slots.FormatPct(m.AvgReturn)
-		med = slots.FormatPct(m.MedianReturn)
-		avgHold = fmt.Sprintf("%.1f", m.AvgHoldingBars)
-		medHold = fmt.Sprintf("%.0f", m.MedianHoldingBars)
+	for _, line := range strings.Split(slots.FormatAccuracyFacts(eval.Summary), "\n") {
+		fmt.Fprintf(b, "- %s\n", line)
 	}
-	fmt.Fprintf(b, "| %s | %d | %d | %s | %s | %s | %s | %s | %s |\n",
-		label, m.CompleteCount, m.IncompleteCount, hit, ratio, avg, med, avgHold, medHold)
 }
 
 func appendEpisodeDetailSections(b *strings.Builder, eval slots.SignalEpisodeEval) {
@@ -462,60 +462,38 @@ func appendEpisodeDetailSectionsForFlow(b *strings.Builder, flow *Flow) {
 	}
 }
 
-func writePathEvalRow(b *strings.Builder, label string, m slots.SignalEpisodeMetrics) {
-	hit := "-"
-	ratio := "-"
-	avg := "-"
-	peak := "-"
-	dd := "-"
-	avgHold := "-"
-	if m.CompleteCount > 0 {
-		hit = fmt.Sprintf("%d/%d", m.HitCount, m.CompleteCount)
-		ratio = fmt.Sprintf("%.0f%%", m.HitRate*100)
-		avg = slots.FormatPct(m.AvgReturn)
-		peak = slots.FormatPct(m.AvgPeakReturn)
-		dd = slots.FormatPct(m.AvgMaxDrawdown)
-		avgHold = fmt.Sprintf("%.1f", m.AvgHoldingBars)
-	}
-	fmt.Fprintf(b, "| %s | %d | %s | %s | %s | %s | %s | %s |\n",
-		label, m.CompleteCount, hit, ratio, avg, peak, dd, avgHold)
-}
-
 func appendEpisodeDetailTable(b *strings.Builder, title string, details []slots.SignalEpisodeDetail) {
 	fmt.Fprintf(b, "\n### %s\n\n", title)
 	if len(details) == 0 {
-		fmt.Fprintf(b, "_无 episode_\n")
+		fmt.Fprintf(b, "_无信号段_\n")
 		return
 	}
-	fmt.Fprintf(b, "| # | 信号时间 | 起点价 | Strict | Path 终点 | peak | maxDD | Path 方向收益 | Path 命中 | K线形态 |\n")
-	fmt.Fprintf(b, "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	fmt.Fprintf(b, "| # | 信号时间 | 起点价 | 状态 | 终点 | 方向收益 | 结果 | K线形态 |\n")
+	fmt.Fprintf(b, "| --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for i, ep := range details {
-		strict := "未闭合"
-		if ep.Complete {
-			strict = fmt.Sprintf("%s · %s", dashTime(ep.EndTime), slots.FormatPct(ep.DirectionReturn))
-		}
-		pathEnd := "—"
-		pathRet := "—"
-		pathHit := "—"
-		peak := "—"
-		dd := "—"
-		if ep.PathEvaluable {
-			pathEnd = fmt.Sprintf("%s (%s) · %s", dashTime(ep.PathEndTime), ep.PathEndReason, slots.FormatPct(ep.PathDirectionReturn))
-			pathRet = slots.FormatPct(ep.PathDirectionReturn)
-			if ep.PathHit {
-				pathHit = "是"
-			} else {
-				pathHit = "否"
+		state, end, ret, result := "待观察", "—", "—", "—"
+		if ep.Status != slots.SegmentPending {
+			state = "暂定"
+			if ep.Complete {
+				state = "已闭合"
 			}
-			peak = slots.FormatPct(ep.PeakReturn)
-			dd = slots.FormatPct(ep.MaxDrawdownFromPeak)
+			end = fmt.Sprintf("%s · %.2f", dashTime(ep.EndTime), ep.EndClose)
+			ret = slots.FormatPct(ep.DirectionReturn)
+			switch {
+			case ep.Hit:
+				result = "正确"
+			case ep.DirectionReturn < 0:
+				result = "错误"
+			default:
+				result = "持平"
+			}
 		}
 		patternCol := "—"
 		if ep.KlinePatternSummary != "" {
 			patternCol = ep.KlinePatternSummary
 		}
-		fmt.Fprintf(b, "| %d | %s | %.2f | %s | %s | %s | %s | %s | %s | %s |\n",
-			i+1, dashTime(ep.StartTime), ep.StartClose, strict, pathEnd, peak, dd, pathRet, pathHit, patternCol)
+		fmt.Fprintf(b, "| %d | %s | %.2f | %s | %s | %s | %s | %s |\n",
+			i+1, dashTime(ep.StartTime), ep.StartClose, state, end, ret, result, patternCol)
 	}
 }
 

@@ -33,13 +33,14 @@ func TestComposeStreamExcludesReasoningFromEvalJudgment(t *testing.T) {
 		Template: SkillSignalDiagnose, MonthsBack: 3,
 		ProbeBuyHits: 1, ProbeSellHits: 1, ProbeBarCount: 10,
 		Strategies: []StrategyItem{{Frequency: "60m"}},
+		SignalEval: evalFixture(),
 	}
 	r := &Runner{ComposeLLM: &reasoningThenAnswerStream{MockProvider: llm.MockProvider{ModelName: "deepseek-v4"}}}
 	text, err := r.synthesizeSignalDiagnoseJudgment(context.Background(), flow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "中文评价正文") || !strings.Contains(flow.EvalJudgment, "### 一、信号触发情况") {
+	if !strings.Contains(text, "中文评价正文") || !strings.Contains(text, "### 一、信号触发情况") {
 		t.Fatalf("judgment=%q eval=%q", text, flow.EvalJudgment)
 	}
 	if !strings.Contains(flow.ComposeReasoningDebug, "inline plan") || !strings.Contains(flow.ComposeReasoningDebug, "channel reasoning") {
