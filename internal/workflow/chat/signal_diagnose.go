@@ -273,32 +273,21 @@ func (r *Runner) phaseSignalDiagnoseRunProbe(
 		return err
 	}
 	sig = slots.MergeProbeRuleOverrides(sig, flow.ProbeBuyOverride, flow.ProbeSellOverride)
-	months := flow.MonthsBack
-	if months <= 0 {
-		months = defaultMonthsBack
-	}
 	frequency := pickProbeFrequency(sig.Frequency, flow.CatalogRaw)
 	if f := strings.TrimSpace(flow.ProbeFrequencyOverride); f != "" {
 		frequency = f
 	}
-	probeArgs := map[string]any{
-		"code":        flow.StockCode,
-		"frequency":   frequency,
-		"buy_signal":  sig.Buy,
-		"sell_signal": sig.Sell,
-		"months_back": months,
-	}
-	if s := strings.TrimSpace(flow.ProbeSellMerge); s != "" {
-		probeArgs["sell_merge"] = s
-	}
-	if s := strings.TrimSpace(flow.ProbeBuyMerge); s != "" {
-		probeArgs["buy_merge"] = s
-	}
-	probeArgs["include_key_levels"] = true
-	probeArgs["key_levels_mode"] = "series"
-	probeArgs["key_levels_align"] = "daily"
-	strategydev.EnrichProbeArgsForIndicatorWarmup(probeArgs, sig.Buy, sig.Sell)
-	months = strategydev.CapMonthsBack(months)
+	enforceMarketTradeDirection(flow)
+	period := strategydev.ResolveDiagnosePeriod(flow.PeriodKey, flow.MonthsBack)
+	flow.PeriodKey = period.Key
+	flow.MonthsBack = period.MonthsBackValue()
+	months := flow.MonthsBack
+	probeArgs, plan := strategydev.SignalSeriesSpec{
+		Code: flow.StockCode, Frequency: frequency, Period: period,
+		Buy: sig.Buy, Sell: sig.Sell,
+		BuyMerge: flow.ProbeBuyMerge, SellMerge: flow.ProbeSellMerge,
+		IncludeKeyLevels: true,
+	}.ProbeArgs(time.Now())
 
 	probeStart := time.Now()
 	probeRes := r.runTool(ctx, toolCtx, "probe_bot_signal_series", probeArgs, recordTool)
@@ -308,7 +297,7 @@ func (r *Runner) phaseSignalDiagnoseRunProbe(
 		return fmt.Errorf("probe 失败：%s", probeRes.Summary)
 	}
 	applyStart := time.Now()
-	applySignalDiagnoseSeriesData(flow, probeRes, months, sig.Buy, sig.Sell, false)
+	applySignalDiagnoseSeriesData(flow, probeRes, period, plan, false)
 	recordPhaseTiming(flow, "run_probe:apply_probe_series", time.Since(applyStart))
 	recordProbeHitsMeta(flow)
 
@@ -374,7 +363,7 @@ func (r *Runner) phaseSignalDiagnoseEvaluate(
 	buyMerged, _ := flow.ProbeRaw["buy_merged"].([]any)
 	sellMerged, _ := flow.ProbeRaw["sell_merged"].([]any)
 	if len(bars) == 0 {
-		flow.SignalEval = slots.SignalEpisodeEval{Method: "until_opposite_signal"}
+		flow.SignalEval = evaluateFlowSignals(flow, nil, nil, nil)
 	} else {
 		if len(buyMerged) == 0 {
 			buyMerged = make([]any, len(bars))
@@ -414,12 +403,12 @@ func (r *Runner) phaseSignalDiagnoseEvaluate(
 			if r != nil && r.ComposeLLM != nil && flow.UsePriceAnalysisEpisodeFilter {
 				strategydev.EnrichEpisodeStatsAIConclusions(ctx, r.ComposeLLM, flow.PriceEpisodeFilterStats)
 			}
-			flow.SignalEval = slots.EvaluateSignalEpisodesWithOptions(bars, buyMerged, sellMerged, signalDiagnoseEpisodeEvalOpts(flow))
+			flow.SignalEval = evaluateFlowSignals(flow, bars, buyMerged, sellMerged)
 			if flow.PriceEpisodeFilterStats != nil {
 				strategydev.EnrichEpisodeFilterStatsPostEval(flow.PriceEpisodeFilterStats, flow.SignalEval)
 			}
 		} else {
-			flow.SignalEval = slots.EvaluateSignalEpisodesWithOptions(bars, buyMerged, sellMerged, signalDiagnoseEpisodeEvalOpts(flow))
+			flow.SignalEval = evaluateFlowSignals(flow, bars, buyMerged, sellMerged)
 		}
 		if flow.LabMode && len(bars) > 0 {
 			populateFlowLabSummariesFromProbe(flow)
@@ -469,19 +458,17 @@ func (r *Runner) phaseSignalDiagnoseBuildDetail(
 	if !flow.LabMode && strategydev.PriceAnalysisFeatureEnabled() {
 		r.attachSignalDiagnosePriceAnalysis(ctx, flow, toolCtx, recordTool)
 	}
-	diagArgs := probeArgsForDiagnoseTool(map[string]any{
-		"code":        flow.StockCode,
-		"frequency":   frequency,
-		"buy_signal":  sig.Buy,
-		"sell_signal": sig.Sell,
-		"months_back": months,
-	})
-	strategydev.EnrichProbeArgsForIndicatorWarmup(diagArgs, sig.Buy, sig.Sell)
-	res := r.runTool(ctx, toolCtx, "diagnose_bot_signal_series", diagArgs, recordTool)
+	period := strategydev.ResolveDiagnosePeriod(flow.PeriodKey, months)
+	seriesArgs, plan := strategydev.SignalSeriesSpec{
+		Code: flow.StockCode, Frequency: frequency, Period: period,
+		Buy: sig.Buy, Sell: sig.Sell,
+		BuyMerge: flow.ProbeBuyMerge, SellMerge: flow.ProbeSellMerge,
+	}.ProbeArgs(time.Now())
+	res := r.runTool(ctx, toolCtx, "diagnose_bot_signal_series", probeArgsForDiagnoseTool(seriesArgs), recordTool)
 	if res.Status != tools.StatusOK {
 		return fmt.Errorf("diagnose 失败：%s", res.Summary)
 	}
-	strategydev.FinalizeDiagnoseProbeSeries(res.Data, strategydev.CapMonthsBack(months), sig.Buy, sig.Sell)
+	strategydev.FinalizeDiagnoseWindow(res.Data, flow.StockCode, period, plan)
 	flow.DiagnoseRaw = res.Data
 	flow.DiagnoseVerdict = strings.TrimSpace(fmt.Sprint(res.Data["verdict"]))
 	flow.DiagnoseSummary = strings.TrimSpace(fmt.Sprint(res.Data["summary"]))

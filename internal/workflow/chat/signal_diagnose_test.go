@@ -221,8 +221,8 @@ func TestSignalDiagnoseFlowCompletes(t *testing.T) {
 	if !contains(result.AssistantText, "15") || !contains(result.AssistantText, "SAR") {
 		t.Fatalf("missing probe/diagnose details: %q", result.AssistantText)
 	}
-	if !contains(result.AssistantText, "### 波段盈亏（Strict 闭合") || !contains(result.AssistantText, "买入（做多）") {
-		t.Fatalf("missing wave P&L cards in compact report: %q", result.AssistantText)
+	if !contains(result.AssistantText, "信号准确性汇总（signal_points_v2）") || !contains(result.AssistantText, "请求周期 3月") {
+		t.Fatalf("missing accuracy summary in compact report: %q", result.AssistantText)
 	}
 	if contains(result.AssistantText, "命中率与有效性怎么算") || contains(result.AssistantText, "持有K线") {
 		t.Fatalf("chat must not include full KB sections: %q", result.AssistantText)

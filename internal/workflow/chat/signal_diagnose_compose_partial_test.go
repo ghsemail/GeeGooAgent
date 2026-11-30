@@ -35,7 +35,7 @@ func TestFinalizeLLMComposeTextPreferStreamOverEmptyResponse(t *testing.T) {
 }
 
 func TestComposeFallbackOnlyWhenNoLLM(t *testing.T) {
-	flow := &Flow{Template: SkillSignalDiagnose, MonthsBack: 3, ProbeBarCount: 1, Strategies: []StrategyItem{{Frequency: "60m"}}}
+	flow := &Flow{Template: SkillSignalDiagnose, MonthsBack: 3, ProbeBarCount: 1, Strategies: []StrategyItem{{Frequency: "60m"}}, SignalEval: evalFixture()}
 	r := &Runner{}
 	text, err := r.composeFallbackJudgment(flow, errors.New("boom"))
 	if err != nil || text == "" || !flow.ComposeFallback {

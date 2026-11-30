@@ -6,51 +6,55 @@ import (
 	"strings"
 )
 
-// SignalEpisodeDetail is one buy/sell holding period until the next opposite signal,
-// plus a diagnostic path window (next same-side signal or tail) with peak/drawdown.
+// SignalEpisodeDetail is one signal segment: it starts at a signal bar close and ends at
+// the first later opposite-signal bar close (closed) or, when none exists, at the latest
+// evaluated close (provisional). A signal on the latest bar is pending.
 type SignalEpisodeDetail struct {
-	Side              string  `json:"side"`
-	StartIdx          int     `json:"start_idx"`
-	EndIdx            int     `json:"end_idx"`
-	OppositeIdx       int     `json:"opposite_idx,omitempty"`
-	StartTime         string  `json:"start_time"`
-	EndTime           string  `json:"end_time"`
-	OppositeTime      string  `json:"opposite_time,omitempty"`
-	StartClose        float64 `json:"start_close"`
-	EndClose          float64 `json:"end_close"`
-	PriceReturn       float64 `json:"price_return"`
-	DirectionReturn   float64 `json:"direction_return"`
-	Hit               bool    `json:"hit"`
-	HoldingBars       int     `json:"holding_bars"`
-	Complete          bool    `json:"complete"`
+	Side            string  `json:"side"`
+	StartIdx        int     `json:"start_idx"`
+	EndIdx          int     `json:"end_idx"`
+	OppositeIdx     int     `json:"opposite_idx,omitempty"`
+	StartTime       string  `json:"start_time"`
+	EndTime         string  `json:"end_time"`
+	OppositeTime    string  `json:"opposite_time,omitempty"`
+	StartClose      float64 `json:"start_close"`
+	EndClose        float64 `json:"end_close"`
+	PriceReturn     float64 `json:"price_return"`
+	DirectionReturn float64 `json:"direction_return"`
+	Hit             bool    `json:"hit"`
+	HoldingBars     int     `json:"holding_bars"`
+	Complete        bool    `json:"complete"`
 
-	PathEndIdx           int     `json:"path_end_idx,omitempty"`
-	PathEndTime          string  `json:"path_end_time,omitempty"`
-	PathEndClose         float64 `json:"path_end_close,omitempty"`
-	PathEndReason        string  `json:"path_end_reason,omitempty"`
-	PathHoldingBars      int     `json:"path_holding_bars,omitempty"`
-	PathPriceReturn      float64 `json:"path_price_return,omitempty"`
-	PathDirectionReturn  float64 `json:"path_direction_return,omitempty"`
-	PathHit              bool    `json:"path_hit,omitempty"`
-	PathEvaluable        bool    `json:"path_evaluable,omitempty"`
-	PeakHigh             float64 `json:"peak_high,omitempty"`
-	SwingLow             float64 `json:"swing_low,omitempty"`
-	SwingHigh            float64 `json:"swing_high,omitempty"`
-	PathSwingLow         float64 `json:"path_swing_low,omitempty"`
-	PathSwingHigh        float64 `json:"path_swing_high,omitempty"`
-	PeakReturn           float64 `json:"peak_return,omitempty"`
-	PeakTime             string  `json:"peak_time,omitempty"`
-	MaxDrawdownFromEntry float64 `json:"max_drawdown_from_entry,omitempty"`
-	MaxDrawdownFromPeak  float64 `json:"max_drawdown_from_peak,omitempty"`
-	StrictEndReason      string  `json:"strict_end_reason,omitempty"`
-	KeyBreakRefPrice     float64 `json:"key_break_ref_price,omitempty"`
-	KeyBreakBarIdx       int     `json:"key_break_bar_idx,omitempty"`
-	KlinePatterns         []KlinePatternHit         `json:"kline_patterns,omitempty"`
-	KlinePatternSummary   string                    `json:"kline_pattern_summary,omitempty"`
-	KlinePatternThreeBar  *KlinePatternThreeBarWindow `json:"kline_pattern_three_bar,omitempty"`
-	KlinePatternBias      *KlinePatternBias         `json:"kline_pattern_bias,omitempty"`
-	KlinePatternMTF       *KlinePatternMTFContext   `json:"kline_pattern_mtf,omitempty"`
-	HigherTFContext       *KlinePatternMTFContext   `json:"higher_tf_context,omitempty"`
+	PathEndIdx           int                         `json:"path_end_idx,omitempty"`
+	PathEndTime          string                      `json:"path_end_time,omitempty"`
+	PathEndClose         float64                     `json:"path_end_close,omitempty"`
+	PathEndReason        string                      `json:"path_end_reason,omitempty"`
+	PathHoldingBars      int                         `json:"path_holding_bars,omitempty"`
+	PathPriceReturn      float64                     `json:"path_price_return,omitempty"`
+	PathDirectionReturn  float64                     `json:"path_direction_return,omitempty"`
+	PathHit              bool                        `json:"path_hit,omitempty"`
+	PathEvaluable        bool                        `json:"path_evaluable,omitempty"`
+	PeakHigh             float64                     `json:"peak_high,omitempty"`
+	SwingLow             float64                     `json:"swing_low,omitempty"`
+	SwingHigh            float64                     `json:"swing_high,omitempty"`
+	PathSwingLow         float64                     `json:"path_swing_low,omitempty"`
+	PathSwingHigh        float64                     `json:"path_swing_high,omitempty"`
+	PeakReturn           float64                     `json:"peak_return,omitempty"`
+	PeakTime             string                      `json:"peak_time,omitempty"`
+	MaxDrawdownFromEntry float64                     `json:"max_drawdown_from_entry,omitempty"`
+	MaxDrawdownFromPeak  float64                     `json:"max_drawdown_from_peak,omitempty"`
+	StrictEndReason      string                      `json:"strict_end_reason,omitempty"`
+	KeyBreakRefPrice     float64                     `json:"key_break_ref_price,omitempty"`
+	KeyBreakBarIdx       int                         `json:"key_break_bar_idx,omitempty"`
+	KlinePatterns        []KlinePatternHit           `json:"kline_patterns,omitempty"`
+	KlinePatternSummary  string                      `json:"kline_pattern_summary,omitempty"`
+	KlinePatternThreeBar *KlinePatternThreeBarWindow `json:"kline_pattern_three_bar,omitempty"`
+	KlinePatternBias     *KlinePatternBias           `json:"kline_pattern_bias,omitempty"`
+	KlinePatternMTF      *KlinePatternMTFContext     `json:"kline_pattern_mtf,omitempty"`
+	HigherTFContext      *KlinePatternMTFContext     `json:"higher_tf_context,omitempty"`
+
+	Status          string `json:"status,omitempty"`
+	SameBarOpposite bool   `json:"same_bar_opposite,omitempty"`
 }
 
 // SignalEpisodeMetrics summarizes directional accuracy for a cohort of episodes.
@@ -69,54 +73,73 @@ type SignalEpisodeMetrics struct {
 
 // SignalEpisodeEval is the result of episode-based signal evaluation.
 type SignalEpisodeEval struct {
-	Method           string               `json:"method"`
-	BuyEpisodes      SignalEpisodeMetrics `json:"buy_episodes"`
-	SellEpisodes     SignalEpisodeMetrics `json:"sell_episodes"`
-	BuyPathEpisodes  SignalEpisodeMetrics `json:"buy_path_episodes"`
-	SellPathEpisodes SignalEpisodeMetrics `json:"sell_path_episodes"`
+	Method           string                `json:"method"`
+	BuyEpisodes      SignalEpisodeMetrics  `json:"buy_episodes"`
+	SellEpisodes     SignalEpisodeMetrics  `json:"sell_episodes"`
+	BuyPathEpisodes  SignalEpisodeMetrics  `json:"buy_path_episodes"`
+	SellPathEpisodes SignalEpisodeMetrics  `json:"sell_path_episodes"`
 	BuyDetails       []SignalEpisodeDetail `json:"buy_details"`
 	SellDetails      []SignalEpisodeDetail `json:"sell_details"`
+	Summary          *SignalAccuracyReport `json:"summary,omitempty"`
+	Window           *EvalWindow           `json:"window,omitempty"`
 }
 
 const (
-	signalEvalMethodUntilOpposite = "until_opposite_signal"
-	pathEndOpposite               = "opposite_signal"
-	pathEndNextSame               = "next_same_signal"
-	pathEndOpenTail               = "open_tail"
+	// SignalEvalMethodPoints is the current rule set: every signal bar is a point, closed
+	// segments end at the opposite-signal bar close, unclosed ones at the latest close.
+	// Records carrying "until_opposite_signal" used the legacy endpoint/point rules.
+	SignalEvalMethodPoints = "signal_points_v2"
+
+	pathEndOpposite = "opposite_signal"
+	pathEndOpenTail = "open_tail"
+
+	SegmentClosed      = "closed"
+	SegmentProvisional = "provisional"
+	SegmentPending     = "pending"
 )
 
 // EvaluateSignalEpisodesOptions configures episode evaluation (zero value = both sides).
 type EvaluateSignalEpisodesOptions struct {
-	// LongOnly skips sell-side episodes; sell_merged still closes buy episodes as opposite signal.
+	// LongOnly does not score sell points; sell_merged still closes buy segments.
 	LongOnly bool
 }
 
-// EvaluateSignalEpisodes scores triggers with strict (until opposite) and path (fallback) windows.
+// EvaluateSignalEpisodes scores every signal point on both sides.
 func EvaluateSignalEpisodes(bars []any, buyMerged, sellMerged []any) SignalEpisodeEval {
 	return EvaluateSignalEpisodesWithOptions(bars, buyMerged, sellMerged, EvaluateSignalEpisodesOptions{})
 }
 
-// EvaluateSignalEpisodesWithOptions scores triggers; LongOnly omits sell-side episode cohorts.
+// EvaluateSignalEpisodesWithOptions scores every signal point; LongOnly omits sell-side scoring.
 func EvaluateSignalEpisodesWithOptions(bars []any, buyMerged, sellMerged []any, opts EvaluateSignalEpisodesOptions) SignalEpisodeEval {
 	closes := barCloses(bars)
 	highs := barHighs(bars, closes)
 	lows := barLows(bars, closes)
 	times := barTimes(bars)
-	buyStarts := episodeStarts(buyMerged, 1)
-	buyDetails := collectEpisodes("buy", buyStarts, closes, highs, lows, times, oppositeIndices(sellMerged, -1), buyStarts, true)
+	buyPoints := signalPoints(buyMerged, 1, len(closes))
+	sellPoints := signalPoints(sellMerged, -1, len(closes))
+	buyDetails := collectEpisodes("buy", buyPoints, sellPoints, closes, highs, lows, times, true)
 	var sellDetails []SignalEpisodeDetail
 	if !opts.LongOnly {
-		sellStarts := episodeStarts(sellMerged, -1)
-		sellDetails = collectEpisodes("sell", sellStarts, closes, highs, lows, times, oppositeIndices(buyMerged, 1), sellStarts, false)
+		sellDetails = collectEpisodes("sell", sellPoints, buyPoints, closes, highs, lows, times, false)
+	}
+	report := buildSignalAccuracyReport(buyDetails, sellDetails, opts.LongOnly)
+	report.BuyMarkers = len(buyPoints)
+	report.SellMarkers = len(sellPoints)
+	report.InvalidPoints = len(buyPoints) - len(buyDetails)
+	if opts.LongOnly {
+		report.UnscoredSellMarkers = len(sellPoints)
+	} else {
+		report.InvalidPoints += len(sellPoints) - len(sellDetails)
 	}
 	return SignalEpisodeEval{
-		Method:           signalEvalMethodUntilOpposite,
+		Method:           SignalEvalMethodPoints,
 		BuyDetails:       buyDetails,
 		SellDetails:      sellDetails,
 		BuyEpisodes:      metricsFromStrictEpisodes(buyDetails),
 		SellEpisodes:     metricsFromStrictEpisodes(sellDetails),
 		BuyPathEpisodes:  metricsFromPathEpisodes(buyDetails),
 		SellPathEpisodes: metricsFromPathEpisodes(sellDetails),
+		Summary:          report,
 	}
 }
 
@@ -178,23 +201,14 @@ func barTimes(bars []any) []string {
 	return out
 }
 
-func episodeStarts(merged []any, target int) []int {
+// signalPoints lists every bar carrying the target signal. Consecutive bars are never
+// collapsed: each marked bar is its own point.
+func signalPoints(merged []any, target, barCount int) []int {
 	out := make([]int, 0)
 	for i, raw := range merged {
-		if mergedSignalValue(raw) != target {
-			continue
+		if i >= barCount {
+			break
 		}
-		if i > 0 && mergedSignalValue(merged[i-1]) == target {
-			continue
-		}
-		out = append(out, i)
-	}
-	return out
-}
-
-func oppositeIndices(merged []any, target int) []int {
-	out := make([]int, 0)
-	for i, raw := range merged {
 		if mergedSignalValue(raw) == target {
 			out = append(out, i)
 		}
@@ -202,21 +216,21 @@ func oppositeIndices(merged []any, target int) []int {
 	return out
 }
 
+// collectEpisodes builds one segment per point. opposites must be sorted ascending.
 func collectEpisodes(
 	side string,
-	starts []int,
+	points, opposites []int,
 	closes, highs, lows []float64,
 	times []string,
-	opposites, sameStarts []int,
 	buySide bool,
 ) []SignalEpisodeDetail {
 	if len(closes) == 0 {
 		return nil
 	}
 	lastBar := len(closes) - 1
-	out := make([]SignalEpisodeDetail, 0, len(starts))
-	for _, start := range starts {
-		if start < 0 || start >= len(closes) || closes[start] <= 0 {
+	out := make([]SignalEpisodeDetail, 0, len(points))
+	for _, start := range points {
+		if closes[start] <= 0 {
 			continue
 		}
 		ep := SignalEpisodeDetail{
@@ -225,63 +239,59 @@ func collectEpisodes(
 			StartTime:  times[start],
 			StartClose: closes[start],
 		}
-		end := -1
 		oppIdx := -1
 		for _, opp := range opposites {
-			if opp <= start {
-				continue
+			if opp == start {
+				ep.SameBarOpposite = true
 			}
-			oppIdx = opp
-			end = opp - 1
-			break
+			if opp > start {
+				oppIdx = opp
+				break
+			}
 		}
-		if end >= start {
+		switch {
+		case oppIdx >= 0 && closes[oppIdx] > 0:
+			ep.Status = SegmentClosed
 			ep.Complete = true
-			ep.EndIdx = end
-			ep.EndTime = times[end]
-			ep.EndClose = closes[end]
-			ep.HoldingBars = end - start
-			sl, sh := swingLowHigh(start, end, highs, lows)
-			ep.SwingLow = sl
-			ep.SwingHigh = sh
-			if oppIdx >= 0 && oppIdx < len(times) {
-				ep.OppositeIdx = oppIdx
-				ep.OppositeTime = times[oppIdx]
-			}
-			ep.PriceReturn = closes[end]/closes[start] - 1
-			if buySide {
-				ep.DirectionReturn = ep.PriceReturn
-				ep.Hit = ep.PriceReturn > 0
-			} else {
-				ep.DirectionReturn = -ep.PriceReturn
-				ep.Hit = ep.PriceReturn < 0
-			}
-		}
-		pathEnd, pathReason := resolvePathEnd(start, ep.Complete, end, sameStarts, lastBar)
-		if pathEnd >= start {
-			fillPathMetrics(&ep, start, pathEnd, pathReason, closes, highs, lows, times, buySide)
+			ep.OppositeIdx = oppIdx
+			ep.OppositeTime = times[oppIdx]
+			fillSegment(&ep, start, oppIdx, pathEndOpposite, closes, highs, lows, times, buySide)
+		case oppIdx < 0 && start < lastBar && closes[lastBar] > 0:
+			ep.Status = SegmentProvisional
+			fillSegment(&ep, start, lastBar, pathEndOpenTail, closes, highs, lows, times, buySide)
+		case oppIdx < 0 && start == lastBar:
+			ep.Status = SegmentPending
+		default:
+			// The required endpoint has no valid close: the point cannot be measured.
+			continue
 		}
 		out = append(out, ep)
 	}
 	return out
 }
 
-func resolvePathEnd(start int, strictComplete bool, strictEnd int, sameStarts []int, lastBar int) (int, string) {
-	if strictComplete && strictEnd >= start {
-		return strictEnd, pathEndOpposite
+// fillSegment sets the endpoint return plus signal-path excursion for one measured segment.
+func fillSegment(
+	ep *SignalEpisodeDetail,
+	start, end int,
+	reason string,
+	closes, highs, lows []float64,
+	times []string,
+	buySide bool,
+) {
+	priceReturn := closes[end]/closes[start] - 1
+	direction := priceReturn
+	if !buySide {
+		direction = -priceReturn
 	}
-	for _, s := range sameStarts {
-		if s > start {
-			if s-1 >= start {
-				return s - 1, pathEndNextSame
-			}
-			break
-		}
-	}
-	if lastBar >= start {
-		return lastBar, pathEndOpenTail
-	}
-	return -1, pathEndOpenTail
+	ep.EndIdx = end
+	ep.EndTime = times[end]
+	ep.EndClose = closes[end]
+	ep.HoldingBars = end - start
+	ep.PriceReturn = priceReturn
+	ep.DirectionReturn = direction
+	ep.Hit = direction > returnEpsilon
+	fillPathMetrics(ep, start, end, reason, closes, highs, lows, times, buySide)
 }
 
 func fillPathMetrics(
@@ -302,10 +312,10 @@ func fillPathMetrics(
 	ep.PathPriceReturn = closes[end]/entry - 1
 	if buySide {
 		ep.PathDirectionReturn = ep.PathPriceReturn
-		ep.PathHit = ep.PathPriceReturn > 0
+		ep.PathHit = ep.PathDirectionReturn > returnEpsilon
 	} else {
 		ep.PathDirectionReturn = -ep.PathPriceReturn
-		ep.PathHit = ep.PathPriceReturn < 0
+		ep.PathHit = ep.PathDirectionReturn > returnEpsilon
 	}
 
 	peakExtreme := entry
@@ -313,7 +323,8 @@ func fillPathMetrics(
 	runningExtreme := entry
 	maxDDEntry := 0.0
 	maxDDPeak := 0.0
-	for i := start; i <= end; i++ {
+	// Price action inside the signal bar happened before its close, so start at the next bar.
+	for i := start + 1; i <= end; i++ {
 		h := highs[i]
 		l := lows[i]
 		if buySide {
@@ -365,29 +376,13 @@ func fillPathMetrics(
 	}
 	ep.MaxDrawdownFromEntry = maxDDEntry
 	ep.MaxDrawdownFromPeak = maxDDPeak
-	sl, sh := swingLowHigh(start, end, highs, lows)
-	ep.PathSwingLow = sl
-	ep.PathSwingHigh = sh
-}
-
-func swingLowHigh(start, end int, highs, lows []float64) (low, high float64) {
-	if start < 0 || start >= len(lows) || end < start {
-		return 0, 0
+	sl, sh := entry, entry
+	for i := start + 1; i <= end; i++ {
+		sl = math.Min(sl, lows[i])
+		sh = math.Max(sh, highs[i])
 	}
-	if end >= len(lows) {
-		end = len(lows) - 1
-	}
-	low = lows[start]
-	high = highs[start]
-	for i := start; i <= end; i++ {
-		if lows[i] < low {
-			low = lows[i]
-		}
-		if highs[i] > high {
-			high = highs[i]
-		}
-	}
-	return low, high
+	ep.SwingLow, ep.SwingHigh = sl, sh
+	ep.PathSwingLow, ep.PathSwingHigh = sl, sh
 }
 
 func metricsFromStrictEpisodes(details []SignalEpisodeDetail) SignalEpisodeMetrics {

@@ -130,6 +130,10 @@ func (r *Runner) runTemplateTurn(
 		})
 	}
 	toolCtx.FullCatalogPayload = true
+	if canonicalSkill(flow.Template) == SkillSignalDiagnose {
+		// The workflow prepares its own series and persists its own result.
+		toolCtx.ServerPreparedSignals = true
+	}
 	toolCtx.Step = step
 	if r.OnProgress != nil {
 		toolCtx.Progress = func(event string, data map[string]any) {
@@ -211,6 +215,12 @@ func (r *Runner) runTemplateTurn(
 			Step: step, Timestamp: time.Now().UTC(), Kind: "reply", Summary: truncate(reply, 300),
 		})
 		r.emitCard(session, flow)
+		if canonicalSkill(flow.Template) == SkillSignalDiagnose {
+			// Write the final state (including commentary) over the early probe snapshot.
+			if key := PersistSignalDiagnoseResultFromFlow(session, nil, flow); key != "" && session != nil {
+				session.SignalDiagnoseFinalResultKey = key
+			}
+		}
 		r.emit("workflow_completed", map[string]any{"run_id": flow.RunID})
 		return runtime.TurnResult{AssistantText: reply, StepRecords: records}, true
 	}

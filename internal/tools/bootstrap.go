@@ -45,6 +45,9 @@ type Deps struct {
 	RememberProbeForDiagnoseUI func(runtimeSession any, probe map[string]any)
 	// PersistSignalDiagnoseResultAfterTool writes SignalDiagnoseResult after probe/diagnose tools (wired by app).
 	PersistSignalDiagnoseResultAfterTool func(ctx Context, toolName string, data map[string]any)
+	// PrepareDiagnoseProbe makes probe args deterministic during a signal-diagnose turn.
+	// It returns a finalizer for the response (or nil) that yields the computed facts.
+	PrepareDiagnoseProbe func(runtimeSession any, body map[string]any) func(data map[string]any) string
 	// ApplyPanelOpsToSignalProbeTool overrides probe/diagnose args from Monday panel ops (wired by app).
 	ApplyPanelOpsToSignalProbeTool func(runtimeSession any, body map[string]any)
 	// BypassPanelFrequencyClarify skips K-line period clarify when panel ops already set frequency.
@@ -96,9 +99,14 @@ func RegisterHTTPFromCatalog(r *Registry, deps Deps) {
 				}
 				if spec.Name == "probe_bot_signal_series" || spec.Name == "probe_bot_signal" || spec.Name == "diagnose_bot_signal_series" {
 					catalog.ApplyProbeDefaults(body)
-					if deps.ApplyPanelOpsToSignalProbeTool != nil && ctx.RuntimeSession != nil {
+					if deps.ApplyPanelOpsToSignalProbeTool != nil && ctx.RuntimeSession != nil && !ctx.ServerPreparedSignals {
 						deps.ApplyPanelOpsToSignalProbeTool(ctx.RuntimeSession, body)
 					}
+				}
+				var finalizeDiagnose func(map[string]any) string
+				if spec.Name == "probe_bot_signal_series" && deps.PrepareDiagnoseProbe != nil &&
+					ctx.RuntimeSession != nil && !ctx.ServerPreparedSignals {
+					finalizeDiagnose = deps.PrepareDiagnoseProbe(ctx.RuntimeSession, body)
 				}
 				if uid := strings.TrimSpace(ctx.UserID); uid != "" {
 					switch spec.Name {
@@ -152,12 +160,18 @@ func RegisterHTTPFromCatalog(r *Registry, deps Deps) {
 						return Result{Status: StatusError, Summary: enrichHTTPError(spec.Name, err), ExitCode: 1,
 							Meta: MetaFromEnvelope(nil, started)}
 					}
-					if deps.RememberProbeForDiagnoseUI != nil && (spec.Name == "probe_bot_signal_series" || spec.Name == "probe_bot_signal") {
+					diagnoseFacts := ""
+					if finalizeDiagnose != nil {
+						if row, ok := data.(map[string]any); ok {
+							diagnoseFacts = finalizeDiagnose(row)
+						}
+					}
+					if deps.RememberProbeForDiagnoseUI != nil && !ctx.ServerPreparedSignals && (spec.Name == "probe_bot_signal_series" || spec.Name == "probe_bot_signal") {
 						if row, ok := data.(map[string]any); ok {
 							deps.RememberProbeForDiagnoseUI(ctx.RuntimeSession, row)
 						}
 					}
-					if deps.PersistSignalDiagnoseResultAfterTool != nil &&
+					if deps.PersistSignalDiagnoseResultAfterTool != nil && !ctx.ServerPreparedSignals &&
 						(spec.Name == "probe_bot_signal_series" || spec.Name == "probe_bot_signal" || spec.Name == "diagnose_bot_signal_series") {
 						if row, ok := data.(map[string]any); ok {
 							deps.PersistSignalDiagnoseResultAfterTool(ctx, spec.Name, row)
@@ -170,6 +184,10 @@ func RegisterHTTPFromCatalog(r *Registry, deps Deps) {
 					}
 					if spec.Name == "generate_dca_strategy" {
 						summary = appendStrategyFollowUp(summary, "dca", normalized)
+					}
+					if diagnoseFacts != "" && normalized != nil {
+						normalized["signal_accuracy_facts"] = diagnoseFacts
+						summary += "\n信号准确性（评价时只能引用以下数字，只讨论信号准确性）：\n" + diagnoseFacts
 					}
 					meta := MetaFromEnvelope(envelope, started)
 					if status, note, _ := ClassifyHTTPPayload(spec.Name, normalized, envelope); status != StatusOK {

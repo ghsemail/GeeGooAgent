@@ -401,6 +401,19 @@ func (l *Loop) RunTurn(
 	}
 	toolCtx.RuntimeSession = session
 	toolCtx.LockedSkill = session.LockedSkill
+	session.SignalDiagnoseTurn = session.LockedSkill == workflowchat.SkillSignalDiagnose ||
+		workflowchat.IsSignalDiagnoseIntent(userText)
+
+	if workflowchat.PanelRequestsServerDiagnose(session) {
+		l.emit("turn_start", map[string]any{"user_text": userText})
+		l.emitBus("TurnStarted", map[string]any{
+			"session_id": session.ID, "user_text": userText,
+		})
+		if result, handled := l.chatWorkflowRunner().RunPanelSignalDiagnose(ctx, session, userText, toolCtx, session.StepCounter+1); handled {
+			session.StepCounter++
+			return result
+		}
+	}
 
 	session.AppendMessage(llm.Message{Role: llm.RoleUser, Content: userText})
 	records := []runtime.StepRecord{}

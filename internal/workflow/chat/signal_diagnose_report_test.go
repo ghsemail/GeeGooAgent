@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -32,17 +33,19 @@ func TestRenderSignalDiagnoseReportCompactNotKBDraft(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"### 波段盈亏（Strict 闭合",
-		"#### 买入（做多）",
-		"#### 做空（卖出）",
-		"**总计波段**",
-		"**盈利波段**",
-		"**累计涨幅**",
-		"**亏损波段**",
-		"**累计亏损**",
+		"信号准确性汇总（signal_points_v2）",
+		"信号涨跌幅累计（各段相加，可重叠，非账户收益）",
+		"做多：",
+		"做空：",
+		"结束分组",
 	} {
 		if !strings.Contains(report, want) {
-			t.Fatalf("chat report missing wave card field %q:\n%s", want, report)
+			t.Fatalf("chat report missing %q:\n%s", want, report)
+		}
+	}
+	for _, legacy := range []string{"波段盈亏", "累计涨幅", "累计亏损"} {
+		if strings.Contains(report, legacy) {
+			t.Fatalf("chat report still shows legacy %q:\n%s", legacy, report)
 		}
 	}
 	if !strings.Contains(report, "kb-1") {
@@ -50,60 +53,6 @@ func TestRenderSignalDiagnoseReportCompactNotKBDraft(t *testing.T) {
 	}
 	if len(report) >= len(flow.KBDraft) {
 		t.Fatalf("expected compact report (%d) << kb draft (%d)", len(report), len(flow.KBDraft))
-	}
-}
-
-func TestComputeStrictWavePnLFromEpisodes(t *testing.T) {
-	details := []slots.SignalEpisodeDetail{
-		{Complete: true, Hit: true, DirectionReturn: 0.10},
-		{Complete: true, Hit: true, DirectionReturn: 0.05},
-		{Complete: true, Hit: false, DirectionReturn: -0.03},
-		{Complete: true, Hit: false, DirectionReturn: 0},
-		{Complete: false, Hit: true, DirectionReturn: 0.99},
-	}
-	got := computeStrictWavePnL(details)
-	if got.Total != 4 || got.WinCount != 2 || got.LossCount != 2 {
-		t.Fatalf("counts: %+v", got)
-	}
-	if got.WinPctSum < 0.1499 || got.WinPctSum > 0.1501 {
-		t.Fatalf("win sum want ~0.15 got %v", got.WinPctSum)
-	}
-	if got.LossPctSum < 0.0299 || got.LossPctSum > 0.0301 {
-		t.Fatalf("loss sum want ~0.03 got %v", got.LossPctSum)
-	}
-}
-
-func TestRenderSignalDiagnoseReportWaveNumbersBuySell(t *testing.T) {
-	flow := flowWithFullEval()
-	flow.SignalEval = slots.SignalEpisodeEval{
-		Method: "until_opposite_signal",
-		BuyDetails: []slots.SignalEpisodeDetail{
-			{Complete: true, Hit: true, DirectionReturn: 0.08},
-			{Complete: true, Hit: true, DirectionReturn: 0.02},
-			{Complete: true, Hit: false, DirectionReturn: -0.01},
-		},
-		SellDetails: []slots.SignalEpisodeDetail{
-			{Complete: true, Hit: true, DirectionReturn: 0.04},
-			{Complete: true, Hit: false, DirectionReturn: -0.06},
-		},
-		BuyEpisodes:  slots.SignalEpisodeMetrics{CompleteCount: 3, HitCount: 2, IncompleteCount: 0},
-		SellEpisodes: slots.SignalEpisodeMetrics{CompleteCount: 2, HitCount: 1, IncompleteCount: 0},
-	}
-	report := renderSignalDiagnoseReport(flow)
-	for _, want := range []string{
-		"**总计波段**：3 段",
-		"**盈利波段**：2 段",
-		"+10.00%", // 8%+2% cumulative gain on buy
-		"**亏损波段**：1 段",
-		"1.00%", // buy loss magnitude
-		"**总计波段**：2 段",
-		"**盈利波段**：1 段",
-		"+4.00%",
-		"6.00%", // sell loss magnitude
-	} {
-		if !strings.Contains(report, want) {
-			t.Fatalf("report missing %q:\n%s", want, report)
-		}
 	}
 }
 
@@ -115,8 +64,8 @@ func TestRenderSignalDiagnoseReportIgnoresLLMComposeSectionsInChat(t *testing.T)
 	if strings.Contains(report, "触发密集") || strings.Contains(report, "买15卖16") {
 		t.Fatalf("chat body must not surface KB compose sections:\n%s", report)
 	}
-	if !strings.Contains(report, "#### 买入（做多）") {
-		t.Fatalf("expected wave cards:\n%s", report)
+	if !strings.Contains(report, "信号准确性汇总") {
+		t.Fatalf("expected accuracy summary:\n%s", report)
 	}
 }
 
@@ -124,8 +73,8 @@ func TestAssembleSignalDiagnoseDocKeepsFullDetail(t *testing.T) {
 	flow := flowWithFullEval()
 	doc := assembleSignalDiagnoseDoc(flow, "Agent 综合判断正文。")
 	for _, want := range []string{
-		"命中率与有效性怎么算",
-		"汇总 · Strict",
+		"信号准确性怎么算",
+		"信号准确性汇总",
 		"Agent 评价",
 		"Agent 综合判断正文。",
 	} {
@@ -135,6 +84,16 @@ func TestAssembleSignalDiagnoseDocKeepsFullDetail(t *testing.T) {
 	}
 }
 
+// evalFixture is a real evaluation: buys at bars 0 and 1, sells at bars 2 and 3, buy at 5.
+func evalFixture() slots.SignalEpisodeEval {
+	closes := []float64{100, 95, 105, 108, 104, 100, 102}
+	bars := make([]any, len(closes))
+	for i, c := range closes {
+		bars[i] = map[string]any{"time": fmt.Sprintf("2026-01-0%d", i+1), "close": c}
+	}
+	return slots.EvaluateSignalEpisodes(bars, []any{1, 1, 0, 0, 0, 1, 0}, []any{0, 0, -1, -1, 0, 0, 0})
+}
+
 func flowWithFullEval() *Flow {
 	return &Flow{
 		StrategyQuery: "SAR",
@@ -142,25 +101,10 @@ func flowWithFullEval() *Flow {
 		StockName:     "腾讯控股",
 		StockCode:     "00700.HK",
 		MonthsBack:    3,
-		ProbeBuyHits:  15,
-		ProbeSellHits: 16,
+		ProbeBuyHits:  3,
+		ProbeSellHits: 2,
 		Strategies:    []StrategyItem{{Frequency: "60m"}},
-		SignalEval: slots.SignalEpisodeEval{
-			Method: "until_opposite_signal",
-			BuyDetails: []slots.SignalEpisodeDetail{
-				{Complete: true, Hit: true, DirectionReturn: 0.05},
-				{Complete: true, Hit: false, DirectionReturn: -0.02},
-			},
-			SellDetails: []slots.SignalEpisodeDetail{
-				{Complete: true, Hit: true, DirectionReturn: 0.03},
-			},
-			BuyEpisodes: slots.SignalEpisodeMetrics{
-				CompleteCount: 2, HitCount: 1, HitRate: 0.5,
-			},
-			SellEpisodes: slots.SignalEpisodeMetrics{
-				CompleteCount: 1, HitCount: 1, HitRate: 1,
-			},
-		},
+		SignalEval:    evalFixture(),
 		DiagnoseRaw: map[string]any{
 			"buy_rules": []any{map[string]any{
 				"index": "SAR", "type": "signal", "trigger_count": 15,

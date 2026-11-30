@@ -71,6 +71,22 @@ func ClampProbeSeriesToMonthsBack(data map[string]any, months int) {
 		return
 	}
 
+	sliceProbeSeries(data, startIdx, endIdx)
+	data["bar_count"] = endIdx - startIdx
+	if buyM, ok := data["buy_merged"].([]any); ok {
+		data["buy_hits"] = countMergedSignalHits(buyM, 1)
+	}
+	if sellM, ok := data["sell_merged"].([]any); ok {
+		data["sell_hits"] = countMergedSignalHits(sellM, -1)
+	}
+}
+
+// sliceProbeSeries slices bars and every per-bar aligned series to [startIdx, endIdx).
+func sliceProbeSeries(data map[string]any, startIdx, endIdx int) {
+	bars, _ := data["bars"].([]any)
+	if startIdx < 0 || endIdx > len(bars) || endIdx < startIdx || (startIdx == 0 && endIdx == len(bars)) {
+		return
+	}
 	oldLen := len(bars)
 	data["bars"] = bars[startIdx:endIdx]
 	if merged, ok := data["buy_merged"].([]any); ok && len(merged) == oldLen {
@@ -90,13 +106,6 @@ func ClampProbeSeriesToMonthsBack(data map[string]any, months int) {
 	}
 	if kl, ok := data["key_levels_series"].(map[string]any); ok {
 		data["key_levels_series"] = sliceKeyLevelSeries(kl, startIdx, endIdx, oldLen)
-	}
-	data["bar_count"] = endIdx - startIdx
-	if buyM, ok := data["buy_merged"].([]any); ok {
-		data["buy_hits"] = countMergedSignalHits(buyM, 1)
-	}
-	if sellM, ok := data["sell_merged"].([]any); ok {
-		data["sell_hits"] = countMergedSignalHits(sellM, -1)
 	}
 }
 
@@ -169,6 +178,9 @@ func sliceSignalRules(rules []any, startIdx, endIdx, barLen int) []any {
 		}
 		if ser, ok := rule["signal_series"].([]any); ok && len(ser) == barLen {
 			cp["signal_series"] = ser[startIdx:endIdx]
+		}
+		if reasons, ok := rule["reasons"].([]any); ok && len(reasons) == barLen {
+			cp["reasons"] = reasons[startIdx:endIdx]
 		}
 		if vs, ok := rule["value_series"].(map[string]any); ok {
 			cp["value_series"] = sliceValueSeriesMap(vs, startIdx, endIdx, barLen)

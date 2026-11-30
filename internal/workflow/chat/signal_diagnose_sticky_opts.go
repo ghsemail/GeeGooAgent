@@ -41,6 +41,9 @@ func applySignalDiagnoseOptsToFlow(o *runtime.SignalDiagnoseOpts, flow *Flow) {
 	if o.Frequency != "" {
 		flow.ProbeFrequencyOverride = o.Frequency
 	}
+	if o.Period != "" {
+		flow.PeriodKey = o.Period
+	}
 	if o.MonthsBack > 0 {
 		flow.MonthsBack = o.MonthsBack
 	}

@@ -26,6 +26,9 @@ func chartProbePayload(flow *Flow) map[string]any {
 	if v := flow.ProbeRaw["pattern_hits"]; v != nil {
 		out["pattern_hits"] = v
 	}
+	if v := flow.ProbeRaw["window"]; v != nil {
+		out["window"] = v
+	}
 	if v := flow.ProbeRaw["bars_lookback"]; v != nil {
 		out["bars_lookback"] = v
 	}
@@ -110,6 +113,7 @@ func episodeOverlayRow(side string, idx int, ep slots.SignalEpisodeDetail) map[s
 		"peak_return":      ep.PeakReturn,
 		"max_drawdown_from_peak": ep.MaxDrawdownFromPeak,
 		"path_evaluable":   ep.PathEvaluable,
+		"status":           ep.Status,
 	}
 	if ep.Complete {
 		row["strict_complete"] = true

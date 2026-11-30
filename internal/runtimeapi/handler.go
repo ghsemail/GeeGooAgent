@@ -54,6 +54,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	h.registerSignalDiagnoseLabRoutes(mux)
 	h.registerSignalDiagnoseUIRoutes(mux)
 	h.registerSignalDiagnoseResultRoutes(mux)
+	h.registerSignalDiagnoseSeriesRoutes(mux)
 }
 
 type chatRequest struct {

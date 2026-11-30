@@ -10,6 +10,7 @@ import (
 	"github.com/ghsemail/GeeGooAgent/internal/chatsession"
 	"github.com/ghsemail/GeeGooAgent/internal/runtime"
 	"github.com/ghsemail/GeeGooAgent/internal/slots"
+	"github.com/ghsemail/GeeGooAgent/internal/workflow/strategydev"
 )
 
 const (
@@ -226,7 +227,7 @@ func uiPayloadFromFlow(flow *Flow) (chartProbe map[string]any, eval slots.Signal
 	if eval.Method == "" {
 		buyMerged, _ := flow.ProbeRaw["buy_merged"].([]any)
 		sellMerged, _ := flow.ProbeRaw["sell_merged"].([]any)
-		eval = slots.EvaluateSignalEpisodesWithOptions(bars, buyMerged, sellMerged, signalDiagnoseEpisodeEvalOpts(flow))
+		eval = evaluateFlowSignals(flow, bars, buyMerged, sellMerged)
 	}
 	return cp, eval, true
 }
@@ -341,7 +342,11 @@ func PrepareSignalDiagnoseEmitCard(rt *runtime.Session, chat *chatsession.ChatSe
 			} else if rt != nil && rt.SignalDiagnoseUIPending != nil && rt.SignalDiagnoseUIPending.LongOnly {
 				opts.LongOnly = true
 			}
+			if strategydev.IsLongOnlySymbol(strAny(cp["code"])) || strategydev.IsLongOnlySymbol(strAny(out["stock_code"])) {
+				opts.LongOnly = true
+			}
 			eval = slots.EvaluateSignalEpisodesWithOptions(bars, buyMerged, sellMerged, opts)
+			eval.Window = slots.EvalWindowFromAny(cp["window"])
 		}
 	}
 	if cp != nil {

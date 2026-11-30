@@ -208,6 +208,7 @@ func LoadFromConfigPath(path string, dryRun bool) (*App, error) {
 		RememberProbeForDiagnoseUI:           app.rememberProbeForDiagnoseUI,
 		PersistSignalDiagnoseResultAfterTool: app.persistSignalDiagnoseResultAfterTool,
 		ApplyPanelOpsToSignalProbeTool: app.applyPanelOpsToSignalProbeTool,
+		PrepareDiagnoseProbe:           workflowchat.PrepareDiagnoseTurnProbe,
 		BypassPanelFrequencyClarify:    app.bypassPanelFrequencyClarify,
 		PrepareWorkflowCardEmit:        app.prepareWorkflowCardEmit,
 	})

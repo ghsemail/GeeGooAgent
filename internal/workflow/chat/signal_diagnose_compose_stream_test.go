@@ -36,6 +36,7 @@ func TestSignalDiagnoseComposeUsesChatStream(t *testing.T) {
 		Template: SkillSignalDiagnose, Phase: PhaseDiagCompose,
 		Strategies: []StrategyItem{{Frequency: "60m"}},
 		MonthsBack: 3,
+		SignalEval: evalFixture(),
 	}
 	mock := &streamComposeMock{MockProvider: llm.MockProvider{ModelName: "mock"}}
 	r := &Runner{ComposeLLM: mock}

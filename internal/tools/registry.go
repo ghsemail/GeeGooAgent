@@ -51,6 +51,9 @@ type Context struct {
 	Hooks *HookRunner
 	// RuntimeSession is the live chat turn *runtime.Session (Loop sets during RunTurn).
 	RuntimeSession any
+	// ServerPreparedSignals marks probe/diagnose calls whose arguments the server built
+	// itself: panel overrides and the draft-result hooks must not touch them.
+	ServerPreparedSignals bool
 	// LockedSkill is Monday skill_options.locked_skill for this turn (Loop sets from runtime.Session).
 	LockedSkill string
 }

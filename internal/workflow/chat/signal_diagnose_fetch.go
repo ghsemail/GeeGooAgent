@@ -13,8 +13,8 @@ import (
 func applySignalDiagnoseSeriesData(
 	flow *Flow,
 	res tools.Result,
-	months int,
-	buySignal, sellSignal []any,
+	period strategydev.DiagnosePeriod,
+	plan strategydev.DiagnoseFetchPlan,
 	fromDiagnoseTool bool,
 ) strategydev.IndicatorWarmupMeta {
 	var meta strategydev.IndicatorWarmupMeta
@@ -23,7 +23,6 @@ func applySignalDiagnoseSeriesData(
 	}
 	data := res.Data
 	strategydev.StripSignalPriceAnalysisPayload(data)
-	months = strategydev.CapMonthsBack(months)
 	signalBuy := probeHitCount(data, "buy_hits", "buy_merged", 1)
 	signalSell := probeHitCount(data, "sell_hits", "sell_merged", -1)
 	if hits, ok := data["hits"].(map[string]any); ok {
@@ -34,7 +33,13 @@ func applySignalDiagnoseSeriesData(
 			signalSell = intAny(hits["sell"])
 		}
 	}
-	meta = strategydev.FinalizeDiagnoseProbeSeries(data, months, buySignal, sellSignal)
+	win := strategydev.FinalizeDiagnoseWindow(data, flow.StockCode, period, plan)
+	meta = strategydev.IndicatorWarmupMeta{
+		RequiredWarmupBars:     win.WarmupRequired,
+		PrefixBarsBeforeWindow: win.WarmupPrefixBars,
+		SuppressedInWindowBars: win.WarmupSuppressedBars,
+	}
+	meta.Note, _ = data["indicator_warmup_note"].(string)
 	if fromDiagnoseTool {
 		applyDiagnoseDetailMerge(flow, res, data)
 		return meta
@@ -72,6 +77,9 @@ func applyProbeSeriesToFlow(
 		"buy_merged":    data["buy_merged"],
 		"sell_merged":   data["sell_merged"],
 		"bars_lookback": data["bars_lookback"],
+	}
+	if v := data["window"]; v != nil {
+		flow.ProbeRaw["window"] = v
 	}
 	if v := data["pattern_hits"]; v != nil {
 		flow.ProbeRaw["pattern_hits"] = v

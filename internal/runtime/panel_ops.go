@@ -36,6 +36,9 @@ func MergeSignalDiagnoseOpts(base, incoming *SignalDiagnoseOpts) *SignalDiagnose
 	if incoming.Frequency != "" {
 		out.Frequency = incoming.Frequency
 	}
+	if incoming.Period != "" {
+		out.Period = incoming.Period
+	}
 	if incoming.MonthsBack > 0 {
 		out.MonthsBack = incoming.MonthsBack
 	}
