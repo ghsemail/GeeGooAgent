@@ -39,7 +39,7 @@ type SignalEpisodeDetail struct {
 	SwingHigh            float64                     `json:"swing_high,omitempty"`
 	PathSwingLow         float64                     `json:"path_swing_low,omitempty"`
 	PathSwingHigh        float64                     `json:"path_swing_high,omitempty"`
-	PeakReturn           float64                     `json:"peak_return,omitempty"`
+	PeakReturn           float64                     `json:"peak_return"` // favourable-extreme move; explicit even when 0
 	PeakTime             string                      `json:"peak_time,omitempty"`
 	MaxDrawdownFromEntry float64                     `json:"max_drawdown_from_entry,omitempty"`
 	MaxDrawdownFromPeak  float64                     `json:"max_drawdown_from_peak,omitempty"`

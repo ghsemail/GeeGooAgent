@@ -273,6 +273,8 @@ func signalDiagnoseJudgmentSystemPrompt() string {
 		"只讨论买卖信号点的准确性。不得评价账户收益、持仓、可交易性、回测表现或给出交易建议。\n" +
 		"只能引用用户消息「计算结果」中出现的百分数，原样引用，不得换算、相加或自行推算；数量同样只引用给出的数量。\n" +
 		"信号涨跌幅累计是各段相加、可重叠的数值，不是账户收益；单看累计不能代表正确次数。\n" +
+		"最高/最大有利幅度合计是事后视角数值：不是已实现或已捕获的结果，不衡量准确性。不得用它判断信号好坏，不得与涨跌幅累计相减比较，" +
+		"不得称为错过的利润、捕获率、最大利润或潜在收益。标为未计分（仅做多）的一侧不得写成 0。\n" +
 		"必须按四段输出，段与段之间用分隔符标记（分隔符独占一行）：\n" +
 		"[[S1]]\n（信号点数量与评价范围）\n[[S2]]\n（正确率与涨跌幅累计）\n[[S3]]\n（暂定结果、结束分组集中度与数据限制）\n[[S4]]\n（信号准确性结论）\n" +
 		"不要输出 ### 标题；只写各段正文。段内单换行视为同一段，可多段空行。"
@@ -420,6 +422,8 @@ func appendSignalEvalMethodology(b *strings.Builder) {
 	fmt.Fprintf(b, "3. **暂定**：尚无反向信号时统一算到最新评价 K 收盘，计入累计。**待观察**：最新一根上的信号点，按 0 计入累计，不进正确率与均值。\n")
 	fmt.Fprintf(b, "4. 做多收益 = 终点/起点 - 1；做空收益 = 1 - 终点/起点；大于 0 为正确。不计手续费与滑点。\n")
 	fmt.Fprintf(b, "5. 信号涨跌幅累计为各段相加、可重叠，非账户收益，也不是回测。\n")
+	fmt.Fprintf(b, "6. 有利极值幅度（事后视角）：做多 = max(0, 区间最高价/起点 - 1)；做空 = max(0, 1 - 区间最低价/起点)。区间**不含信号 K，含卖出/回补 K**；暂定段只算到最新评价 K，待观察段显示 —。从未出现有利波动记 0。\n")
+	fmt.Fprintf(b, "7. %s\n", slots.FavorableDisclaimer)
 }
 
 func appendSignalEvalSection(b *strings.Builder, eval slots.SignalEpisodeEval) {
@@ -468,10 +472,10 @@ func appendEpisodeDetailTable(b *strings.Builder, title string, details []slots.
 		fmt.Fprintf(b, "_无信号段_\n")
 		return
 	}
-	fmt.Fprintf(b, "| # | 信号时间 | 起点价 | 状态 | 终点 | 方向收益 | 结果 | K线形态 |\n")
-	fmt.Fprintf(b, "| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	fmt.Fprintf(b, "| # | 信号时间 | 起点价 | 状态 | 终点 | 方向收益 | 有利极值幅度 | 结果 | K线形态 |\n")
+	fmt.Fprintf(b, "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for i, ep := range details {
-		state, end, ret, result := "待观察", "—", "—", "—"
+		state, end, ret, favorable, result := "待观察", "—", "—", "—", "—"
 		if ep.Status != slots.SegmentPending {
 			state = "暂定"
 			if ep.Complete {
@@ -479,6 +483,7 @@ func appendEpisodeDetailTable(b *strings.Builder, title string, details []slots.
 			}
 			end = fmt.Sprintf("%s · %.2f", dashTime(ep.EndTime), ep.EndClose)
 			ret = slots.FormatPct(ep.DirectionReturn)
+			favorable = slots.FormatPct(ep.PeakReturn)
 			switch {
 			case ep.Hit:
 				result = "正确"
@@ -492,8 +497,8 @@ func appendEpisodeDetailTable(b *strings.Builder, title string, details []slots.
 		if ep.KlinePatternSummary != "" {
 			patternCol = ep.KlinePatternSummary
 		}
-		fmt.Fprintf(b, "| %d | %s | %.2f | %s | %s | %s | %s | %s |\n",
-			i+1, dashTime(ep.StartTime), ep.StartClose, state, end, ret, result, patternCol)
+		fmt.Fprintf(b, "| %d | %s | %.2f | %s | %s | %s | %s | %s | %s |\n",
+			i+1, dashTime(ep.StartTime), ep.StartClose, state, end, ret, favorable, result, patternCol)
 	}
 }
 
