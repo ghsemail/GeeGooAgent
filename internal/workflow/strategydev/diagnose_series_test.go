@@ -3,6 +3,8 @@ package strategydev
 import (
 	"testing"
 	"time"
+
+	"github.com/ghsemail/GeeGooAgent/internal/tools"
 )
 
 func dailySeries(n int) map[string]any {
@@ -75,6 +77,49 @@ func TestFinalizeDiagnoseWindowReportsTruncation(t *testing.T) {
 	short := FinalizeDiagnoseWindow(dailySeries(2), "AAPL.US", ResolveDiagnosePeriod("1w", 0), DiagnoseFetchPlan{Limit: 500})
 	if !short.Truncated || short.TruncatedReason != "data_unavailable" {
 		t.Fatalf("window=%+v", short)
+	}
+}
+
+func TestFetchPreparedSeriesRetriesThenReportsBarCap(t *testing.T) {
+	plan := DiagnoseFetchPlan{MonthsBack: 4, Limit: 4000, AsOf: "2026-11-30 16:00:00"}
+	args := map[string]any{}
+	plan.Apply(args)
+	var seen []any
+	empty := tools.Result{Status: tools.StatusOK, Data: map[string]any{"bars": []any{}}}
+
+	res, got := FetchPreparedSeries(args, plan, func(a map[string]any) tools.Result {
+		seen = append(seen, a["limit"])
+		if len(seen) == 2 {
+			return tools.Result{Status: tools.StatusOK, Data: dailySeries(5)}
+		}
+		return empty
+	})
+	if len(seen) != 2 || got != plan || !hasSeriesBars(res) {
+		t.Fatalf("retry: calls=%v plan=%+v", seen, got)
+	}
+
+	seen = nil
+	res, got = FetchPreparedSeries(args, plan, func(a map[string]any) tools.Result {
+		seen = append(seen, a["limit"])
+		if _, ok := a["as_of"]; ok {
+			return empty
+		}
+		return tools.Result{Status: tools.StatusOK, Data: dailySeries(800)}
+	})
+	if len(seen) != 3 || got.Limit != signalProbeCapLatest || got.AsOf != "" {
+		t.Fatalf("fallback: calls=%v plan=%+v", seen, got)
+	}
+	capped := dailySeries(800)
+	for i, raw := range capped["bars"].([]any) {
+		raw.(map[string]any)["time"] = time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * 5 * time.Minute).Format("2006-01-02 15:04:05")
+	}
+	res.Data = capped
+	win := FinalizeDiagnoseWindow(res.Data, "AAPL.US", ResolveDiagnosePeriod("3m", 0), got)
+	if !win.Truncated || win.TruncatedReason != "bar_cap" {
+		t.Fatalf("capped fallback must be reported: %+v", win)
+	}
+	if args["limit"] != 4000 {
+		t.Fatalf("caller args mutated: %v", args)
 	}
 }
 
