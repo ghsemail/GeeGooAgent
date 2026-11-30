@@ -46,6 +46,42 @@ type SignalAccuracySummary struct {
 	LargestGroupCount int     `json:"largest_group_count"`
 	SumExLargestGroup float64 `json:"sum_ex_largest_group"`
 	GroupEqualMean    float64 `json:"group_equal_mean"`
+
+	// Favorable is set on the long and short sides only; there is deliberately no
+	// combined favourable-extreme total. Nil (absent) means "not available", not zero.
+	Favorable *SignalFavorableSummary `json:"favorable,omitempty"`
+}
+
+// SignalFavorableSummary adds each evaluated segment's favourable-extreme move
+// (PeakReturn): the highest high after a buy, or the lowest low after a short, over bars
+// s+1 through the endpoint e, floored at 0. It covers exactly the segments in SumReturn
+// (pending ones add nothing). It is a hindsight figure: not a captured result, not
+// account P&L and not an accuracy measure. Adverse movement is not summed.
+type SignalFavorableSummary struct {
+	Sum                 float64 `json:"sum"`
+	ClosedSum           float64 `json:"closed_sum"`
+	ProvisionalSum      float64 `json:"provisional_sum"`
+	NeverFavorableCount int     `json:"never_favorable_count"`
+}
+
+func summarizeFavorable(details []SignalEpisodeDetail) *SignalFavorableSummary {
+	f := &SignalFavorableSummary{}
+	for _, ep := range details {
+		if ep.Status == SegmentPending {
+			continue
+		}
+		move := math.Max(0, ep.PeakReturn)
+		f.Sum += move
+		if ep.Status == SegmentClosed {
+			f.ClosedSum += move
+		} else {
+			f.ProvisionalSum += move
+		}
+		if move <= returnEpsilon {
+			f.NeverFavorableCount++
+		}
+	}
+	return f
 }
 
 // SignalEndingGroup lists the members measured to one shared endpoint.
@@ -79,10 +115,12 @@ func buildSignalAccuracyReport(buy, sell []SignalEpisodeDetail, longOnly bool) *
 	longGroups := endingGroups(buy)
 	shortGroups := endingGroups(sell)
 	r.Long = summarizeSegments(buy, longGroups)
+	r.Long.Favorable = summarizeFavorable(buy)
 	if longOnly {
 		r.Scope = SignalScopeLongOnly
 	} else {
 		short := summarizeSegments(sell, shortGroups)
+		short.Favorable = summarizeFavorable(sell)
 		r.Short = &short
 	}
 	all := append(append([]SignalEpisodeDetail(nil), buy...), sell...)
@@ -193,16 +231,45 @@ func FormatAccuracyFacts(report *SignalAccuracyReport) string {
 	}
 	var b strings.Builder
 	if report.Scope == SignalScopeLongOnly {
-		fmt.Fprintf(&b, "范围：仅做多信号（long only）。卖点只用于结束买点信号段，不评价下跌预测（未计分卖点 %d 个）。\n", report.UnscoredSellMarkers)
+		fmt.Fprintf(&b, "范围：仅做多信号（long only）。卖点只用于结束买点信号段，不评价下跌预测（未计分卖点 %d 个）。做空一侧未计分（仅做多）。\n", report.UnscoredSellMarkers)
 	} else {
 		b.WriteString("范围：做多与做空信号。\n")
 		writeAccuracyLine(&b, "合计", report.Combined)
 	}
 	writeAccuracyLine(&b, "做多", report.Long)
+	writeFavorableLine(&b, FavorableLabelLong, report.Long)
 	if report.Short != nil {
 		writeAccuracyLine(&b, "做空", *report.Short)
+		writeFavorableLine(&b, FavorableLabelShort, *report.Short)
+	}
+	if report.Long.Favorable != nil {
+		b.WriteString(FavorableDisclaimer + "\n")
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// Product wording shared by the report, the commentary facts and (mirrored) the panel.
+const (
+	FavorableLabelLong  = "做多·最高有利幅度合计（买入收盘 → 之后最高价，事后视角）"
+	FavorableLabelShort = "做空·最大有利幅度合计（卖出收盘 → 之后最低价，正数 = 下跌，事后视角）"
+	FavorableDisclaimer = "各段百分比直接相加，各段可能重叠；非账户收益。高/低价数字并非已实现或已捕获的结果，也不衡量准确性。"
+)
+
+func writeFavorableLine(b *strings.Builder, label string, s SignalAccuracySummary) {
+	f := s.Favorable
+	if f == nil {
+		return
+	}
+	if s.EvaluatedCount == 0 {
+		fmt.Fprintf(b, "%s：—\n", label)
+		return
+	}
+	fmt.Fprintf(b, "%s：%s（已闭合 %s，暂定 %s；从未出现有利波动 %d 段，记 0）",
+		label, FormatPct(f.Sum), FormatPct(f.ClosedSum), FormatPct(f.ProvisionalSum), f.NeverFavorableCount)
+	if s.ProvisionalCount > 0 {
+		b.WriteString("；含截至最新评价 K 线的暂定结果")
+	}
+	b.WriteString("。\n")
 }
 
 func writeAccuracyLine(b *strings.Builder, label string, s SignalAccuracySummary) {
