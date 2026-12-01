@@ -154,19 +154,20 @@ func (r *Router) runBacktest(ctx context.Context, in Input) runtime.TurnResult {
 		return runtime.TurnResult{AssistantText: msg, Failed: true, Error: msg, StepRecords: records}
 	}
 
+	// No base_order_size: the server picks 100 shares for stocks and 10% of the fund
+	// in USDT for crypto, where a fixed 100 would mean 100 USDT.
 	runArgs := map[string]any{
-		"code":            code,
-		"frequency":       frequency,
-		"buy_signal":      buy,
-		"sell_signal":     sell,
-		"strategy_label":  strategyLabel,
-		"strategy_kind":   "combination",
-		"stock_name":      name,
-		"market":          market,
-		"fund":            plan.Fund,
-		"months_back":     plan.MonthsBack,
-		"base_order_size": 100,
-		"period":          plan.Period,
+		"code":           code,
+		"frequency":      frequency,
+		"buy_signal":     buy,
+		"sell_signal":    sell,
+		"strategy_label": strategyLabel,
+		"strategy_kind":  "combination",
+		"stock_name":     name,
+		"market":         market,
+		"fund":           plan.Fund,
+		"months_back":    plan.MonthsBack,
+		"period":         plan.Period,
 	}
 	runRes := r.runTool(ctx, toolCtx, "run_strategy_backtest", runArgs, recordTool)
 	if runRes.Status != tools.StatusOK {

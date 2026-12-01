@@ -25,7 +25,8 @@ skip_retrieval_gate: true
 **可买性预检**：继承父 playbook §回测前 · 可买性预检；`search_code` 后、`run` 前执行。多标的 A 每码各检。
 
 **③ 同样/再跑**：`list` → get → 复用 `config` + `trade_config` + `period`  
-**④ 默认**：fund 100000 · base 100 · trade_config 见父 playbook（SL 默认 dynamic SAR）  
+**④ 默认**：fund 100000 · 股票 base 100 股 · 加密货币 base 为 **USDT 金额**（默认本金 10%，勿传币数量）· trade_config 见父 playbook（SL 默认 dynamic SAR）  
+**结果汇报**：附实际回测区间（`window`，含截断）与 `warnings`；回测是模拟账户，**不要**与信号诊断结果直接比较  
 **Macd4H/共振**：默认 **`months_back: 3`**（勿手算 limit；见 **`strategy-signal-probe`**）
 
 主 Tool：**`run_strategy_backtest`**（probe+模拟+落库；`user_id`/`source` 自动注入）  
