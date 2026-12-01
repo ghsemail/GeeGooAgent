@@ -75,8 +75,8 @@ get_current_price（或已知 probe 最后一根 close 粗估）
 | 检查项 | 默认 / 来源 | 不够买时 |
 |--------|-------------|----------|
 | **1 手最低成本** | `现价 × lot_size`（`search_code.lot_size`；缺省 HK/CN=100、US=1） | `fund` 须 ≥ 该值（默认 fund=100000）；否则 **先告知**「资金不够买 1 手」，clarify 调高 fund 或换标的，**勿 silent run** |
-| **固定每次买入量** | `base_order_size` 默认 100 | 须 ≥ `lot_size`；不足则提到应 ≥ 1 手，或改用 UI 默认 |
-| **以损定仓** | `position_mode=riskBased` | 须 **`sl_switch` 开启**；否则同 Web：不能跑 |
+| **固定每次买入量** | 股票 `base_order_size` 默认 100 股；加密货币为 USDT 金额 | 股票须 ≥ `lot_size`（美股每手 1 股）；不足则提到应 ≥ 1 手，或改用 UI 默认 |
+| **以损定仓** | `trade_config.position.sizing_mode=riskBased` | 须 **`sl_switch` 开启**；否则同 Web：不能跑 |
 
 说明：服务端模拟器在 `affordable ≤ 0` 时会 **riskSkip 跳过买入**，回测可能「有信号、0 成交、收益≈0」且不易察觉——预检就是为提前暴露这个问题。
 

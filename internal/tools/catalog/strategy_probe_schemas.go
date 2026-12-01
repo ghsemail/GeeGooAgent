@@ -116,17 +116,25 @@ func listStrategyBacktestLogsParameters() map[string]any {
 func runStrategyBacktestParameters() map[string]any {
 	props := probeBotSignalSeriesParameters()["properties"].(map[string]any)
 	out := map[string]any{}
-	for k, v := range props {
-		out[k] = v
+	// Only the inputs /runStrategyBacktest honours: rules merge with "and", the bar
+	// count follows the period, and chart-only probe options do not apply.
+	for _, k := range []string{"code", "frequency", "buy_signal", "sell_signal", "months_back", "as_of"} {
+		if v, ok := props[k]; ok {
+			out[k] = v
+		}
 	}
 	out["strategy_label"] = stringProp("策略展示名，如 4小时MACD市场节奏")
 	out["strategy_kind"] = stringProp("indicator / combination / custom，默认 custom")
 	out["period"] = stringProp("回溯周期 UI 标签：1m/2m/3m 或 2w，默认 3m")
 	out["fund"] = intProp("初始资金，默认 100000")
-	out["base_order_size"] = intProp("每次买入股数，默认 100")
+	out["base_order_size"] = map[string]any{
+		"type":        "number",
+		"description": "每次买入量。股票为股数（默认 100，按整手向下取整；美股每手 1 股）；加密货币为 USDT 金额（不是币数量；不传时为本金的 10%）。策略配套(macd_resonance_v1)按单笔风险定仓，不使用本参数",
+	}
+	out["order_size_unit"] = stringProp("可选：股票 shares，加密货币 usdt；与标的不符会报错")
 	out["stock_name"] = stringProp("标的名称，可选")
 	out["market"] = stringProp("市场标签 HK/CN/US，可选")
-	out["trade_config"] = objectProp("交易参数（止盈止损/仓位/风控），缺省用 playbook 默认")
+	out["trade_config"] = objectProp("交易参数（止盈止损/仓位/风控），缺省用 playbook 默认。execution_profile 仅支持 generic_smarttrade（默认）与 macd_resonance_v1，其他值报错；position.sizing_mode=fixed|riskBased")
 	out["strategy_ids"] = map[string]any{
 		"type":        "array",
 		"description": "关联 signal_id 列表，可选",

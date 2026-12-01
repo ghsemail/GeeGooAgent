@@ -41,3 +41,16 @@ func TestRunStrategyBacktestPeriodSchemaDefault(t *testing.T) {
 		t.Fatalf("period description %q should say 默认 3m", desc)
 	}
 }
+
+func TestRunStrategyBacktestSchemaMatchesServerContract(t *testing.T) {
+	props := runStrategyBacktestParameters()["properties"].(map[string]any)
+	for _, dropped := range []string{"limit", "buy_merge", "sell_merge", "include_key_levels"} {
+		if _, ok := props[dropped]; ok {
+			t.Fatalf("%s is not honoured by /runStrategyBacktest", dropped)
+		}
+	}
+	desc, _ := props["base_order_size"].(map[string]any)["description"].(string)
+	if !strings.Contains(desc, "USDT") {
+		t.Fatalf("base_order_size must say crypto uses a USDT amount: %q", desc)
+	}
+}
