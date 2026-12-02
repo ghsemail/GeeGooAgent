@@ -111,9 +111,14 @@ func episodeOverlayRow(side string, idx int, ep slots.SignalEpisodeDetail) map[s
 		"direction_return": ep.PathDirectionReturn,
 		"path_end_reason":  ep.PathEndReason,
 		"peak_return":      ep.PeakReturn,
-		"max_drawdown_from_peak": ep.MaxDrawdownFromPeak,
 		"path_evaluable":   ep.PathEvaluable,
 		"status":           ep.Status,
+	}
+	if ep.MaxDrawdownFromPeak != nil {
+		row["max_drawdown_from_peak"] = *ep.MaxDrawdownFromPeak
+	}
+	if ep.MaxDrawdownFromEntry != nil {
+		row["max_drawdown_from_entry"] = *ep.MaxDrawdownFromEntry
 	}
 	if ep.Complete {
 		row["strict_complete"] = true

@@ -41,8 +41,8 @@ type SignalEpisodeDetail struct {
 	PathSwingHigh        float64                     `json:"path_swing_high,omitempty"`
 	PeakReturn           float64                     `json:"peak_return"` // favourable-extreme move; explicit even when 0
 	PeakTime             string                      `json:"peak_time,omitempty"`
-	MaxDrawdownFromEntry float64                     `json:"max_drawdown_from_entry,omitempty"`
-	MaxDrawdownFromPeak  float64                     `json:"max_drawdown_from_peak,omitempty"`
+	MaxDrawdownFromEntry *float64                    `json:"max_drawdown_from_entry,omitempty"`
+	MaxDrawdownFromPeak  *float64                    `json:"max_drawdown_from_peak,omitempty"`
 	StrictEndReason      string                      `json:"strict_end_reason,omitempty"`
 	KeyBreakRefPrice     float64                     `json:"key_break_ref_price,omitempty"`
 	KeyBreakBarIdx       int                         `json:"key_break_bar_idx,omitempty"`
@@ -374,8 +374,8 @@ func fillPathMetrics(
 			ep.PeakReturn = (entry - peakExtreme) / entry
 		}
 	}
-	ep.MaxDrawdownFromEntry = maxDDEntry
-	ep.MaxDrawdownFromPeak = maxDDPeak
+	ep.MaxDrawdownFromEntry = &maxDDEntry
+	ep.MaxDrawdownFromPeak = &maxDDPeak
 	sl, sh := entry, entry
 	for i := start + 1; i <= end; i++ {
 		sl = math.Min(sl, lows[i])
@@ -429,7 +429,9 @@ func metricsFromPathEpisodes(details []SignalEpisodeDetail) SignalEpisodeMetrics
 		returns = append(returns, ep.PathDirectionReturn)
 		holds = append(holds, float64(ep.PathHoldingBars))
 		peaks = append(peaks, ep.PeakReturn)
-		drawdowns = append(drawdowns, ep.MaxDrawdownFromPeak)
+		if ep.MaxDrawdownFromPeak != nil {
+			drawdowns = append(drawdowns, *ep.MaxDrawdownFromPeak)
+		}
 		if ep.PathHit {
 			m.HitCount++
 		}
@@ -449,7 +451,9 @@ func metricsFromPathEpisodes(details []SignalEpisodeDetail) SignalEpisodeMetrics
 	m.AvgHoldingBars = sumFloats(holds) / float64(len(holds))
 	m.MedianHoldingBars = median(append([]float64(nil), holds...))
 	m.AvgPeakReturn = sumFloats(peaks) / float64(len(peaks))
-	m.AvgMaxDrawdown = sumFloats(drawdowns) / float64(len(drawdowns))
+	if len(drawdowns) > 0 {
+		m.AvgMaxDrawdown = sumFloats(drawdowns) / float64(len(drawdowns))
+	}
 	return m
 }
 

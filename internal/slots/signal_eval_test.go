@@ -195,7 +195,10 @@ func TestPoints_ExcursionIgnoresSignalBarRange(t *testing.T) {
 	}
 	ep := EvaluateSignalEpisodes(bars, []any{1, 0}, []any{0, 0}).BuyDetails[0]
 	near(t, "peak", ep.PeakReturn, 0.08)
-	near(t, "adverse", ep.MaxDrawdownFromEntry, 0.01)
+	if ep.MaxDrawdownFromEntry == nil {
+		t.Fatal("adverse move must be measured")
+	}
+	near(t, "adverse", *ep.MaxDrawdownFromEntry, 0.01)
 	if ep.PathSwingLow != 99 || ep.PathSwingHigh != 108 {
 		t.Fatalf("swing=%v-%v", ep.PathSwingLow, ep.PathSwingHigh)
 	}

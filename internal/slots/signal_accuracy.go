@@ -47,8 +47,10 @@ type SignalAccuracySummary struct {
 	SumExLargestGroup float64 `json:"sum_ex_largest_group"`
 	GroupEqualMean    float64 `json:"group_equal_mean"`
 
-	// Favorable is set on the long and short sides only; there is deliberately no
-	// combined favourable-extreme total. Nil (absent) means "not available", not zero.
+	// Favorable is set on the long and short sides and, in the long+short scope, on the
+	// combined summary (the server adds the two sides' per-segment favourable moves
+	// itself; no client sums anything). Nil (absent) means "not available", never zero:
+	// the long-only scope has no combined figure (combined is the long side).
 	Favorable *SignalFavorableSummary `json:"favorable,omitempty"`
 }
 
@@ -127,6 +129,11 @@ func buildSignalAccuracyReport(buy, sell []SignalEpisodeDetail, longOnly bool) *
 	r.Groups = append(append([]SignalEndingGroup{}, longGroups...), shortGroups...)
 	sort.SliceStable(r.Groups, func(i, j int) bool { return r.Groups[i].EndIdx < r.Groups[j].EndIdx })
 	r.Combined = summarizeSegments(all, r.Groups)
+	if !longOnly {
+		// Merged long+short favourable extrema (diagnosis score dimension C): every evaluated
+		// segment of both sides adds its own favourable move once, exactly like SumReturn.
+		r.Combined.Favorable = summarizeFavorable(all)
+	}
 	for _, ep := range all {
 		if ep.SameBarOpposite {
 			r.SameBarPoints++
@@ -235,6 +242,7 @@ func FormatAccuracyFacts(report *SignalAccuracyReport) string {
 	} else {
 		b.WriteString("范围：做多与做空信号。\n")
 		writeAccuracyLine(&b, "合计", report.Combined)
+		writeFavorableLine(&b, FavorableLabelBoth, report.Combined)
 	}
 	writeAccuracyLine(&b, "做多", report.Long)
 	writeFavorableLine(&b, FavorableLabelLong, report.Long)
@@ -250,6 +258,7 @@ func FormatAccuracyFacts(report *SignalAccuracyReport) string {
 
 // Product wording shared by the report, the commentary facts and (mirrored) the panel.
 const (
+	FavorableLabelBoth  = "多空合计·有利幅度合计（做多最高价 + 做空最低价，事后视角）"
 	FavorableLabelLong  = "做多·最高有利幅度合计（买入收盘 → 之后最高价，事后视角）"
 	FavorableLabelShort = "做空·最大有利幅度合计（卖出收盘 → 之后最低价，正数 = 下跌，事后视角）"
 	FavorableDisclaimer = "各段百分比直接相加，各段可能重叠；非账户收益。高/低价数字并非已实现或已捕获的结果，也不衡量准确性。"

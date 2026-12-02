@@ -135,9 +135,13 @@ func TestFavorableProvisionalAndPending(t *testing.T) {
 		t.Fatalf("pending segment carries a measurement: %+v", pending)
 	}
 	// Short side: the sell has a later buy, so it is closed.
-	if eval.Summary.Short.Favorable == nil || eval.Summary.Combined.Favorable != nil {
-		t.Fatal("favourable sums belong to the sides only")
+	if eval.Summary.Short.Favorable == nil || eval.Summary.Combined.Favorable == nil {
+		t.Fatal("long+short scope carries the side sums and the merged sum")
 	}
+	both := eval.Summary.Combined.Favorable
+	nearFav(t, "merged = long + short", both.Sum, eval.Summary.Long.Favorable.Sum+eval.Summary.Short.Favorable.Sum)
+	nearFav(t, "merged closed", both.ClosedSum, eval.Summary.Long.Favorable.ClosedSum+eval.Summary.Short.Favorable.ClosedSum)
+	nearFav(t, "merged provisional", both.ProvisionalSum, eval.Summary.Long.Favorable.ProvisionalSum+eval.Summary.Short.Favorable.ProvisionalSum)
 }
 
 func TestFavorableLongOnlySellsCloseButAreNotScored(t *testing.T) {
@@ -185,5 +189,64 @@ func TestFavorablePairFieldsAndFacts(t *testing.T) {
 		if !strings.Contains(facts, want) {
 			t.Fatalf("facts missing %q:\n%s", want, facts)
 		}
+	}
+}
+
+// The merged long+short favourable total is computed once on the server (diagnosis score
+// dimension C); it adds every evaluated segment of both sides, never a pending one, and
+// never-favourable segments count as 0 in the sum but are also counted separately.
+func TestFavorableMergedLongShortScope(t *testing.T) {
+	bars := ohlcBars(
+		[3]float64{101, 99, 100},
+		[3]float64{105, 98, 103}, // sell: closes the buy; short opens at 103
+		[3]float64{104, 90, 95},  // buy: closes the short (short low 90 -> 12.6% favourable)
+		[3]float64{99, 94, 97},
+	)
+	eval := EvaluateSignalEpisodes(bars, marks(4, 1, 0, 2), marks(4, -1, 1))
+	c := eval.Summary.Combined
+	if c.Favorable == nil {
+		t.Fatal("merged favourable is missing in the long+short scope")
+	}
+	l, s := eval.Summary.Long.Favorable, eval.Summary.Short.Favorable
+	nearFav(t, "merged sum", c.Favorable.Sum, l.Sum+s.Sum)
+	if c.Favorable.NeverFavorableCount != l.NeverFavorableCount+s.NeverFavorableCount {
+		t.Fatalf("never-favourable counts do not add: %+v %+v %+v", c.Favorable, l, s)
+	}
+	nearFav(t, "short side favourable", s.Sum, (103.0-90)/103)
+	facts := FormatAccuracyFacts(eval.Summary)
+	if !strings.Contains(facts, FavorableLabelBoth) {
+		t.Fatalf("facts must show the merged line:\n%s", facts)
+	}
+}
+
+func TestFavorableMergedAbsentWhenLongOnly(t *testing.T) {
+	bars := ohlcBars([3]float64{101, 99, 100}, [3]float64{106, 99, 105})
+	eval := EvaluateSignalEpisodesWithOptions(bars, marks(2, 1, 0), marks(2, -1, 1), EvaluateSignalEpisodesOptions{LongOnly: true})
+	if eval.Summary.Combined.Favorable != nil {
+		t.Fatal("long-only has no merged figure; absent means not available, not zero")
+	}
+}
+
+// A zero adverse move must be written out: with omitempty on a float64 it used to vanish,
+// which looked like "never computed" (root cause of the missing max_drawdown_from_entry).
+func TestNeverAdverseDrawdownIsAnExplicitZero(t *testing.T) {
+	bars := ohlcBars(
+		[3]float64{100, 100, 100},
+		[3]float64{103, 100, 102}, // low never below the entry close 100
+		[3]float64{106, 101, 105},
+	)
+	eval := EvaluateSignalEpisodes(bars, marks(3, 1, 0), marks(3, -1, 2))
+	ep := eval.BuyDetails[0]
+	if ep.MaxDrawdownFromEntry == nil || *ep.MaxDrawdownFromEntry != 0 {
+		t.Fatalf("never adverse must be a measured 0, got %v", ep.MaxDrawdownFromEntry)
+	}
+	raw, _ := json.Marshal(ep)
+	if !strings.Contains(string(raw), `"max_drawdown_from_entry":0`) {
+		t.Fatalf("explicit zero missing from JSON: %s", raw)
+	}
+	// A pending segment has no measured path: the field stays absent (not 0).
+	pending := EvaluateSignalEpisodes(ohlcBars([3]float64{100, 99, 100}, [3]float64{101, 99, 100}), marks(2, 1, 1), marks(2, -1)).BuyDetails[0]
+	if pending.Status != SegmentPending || pending.MaxDrawdownFromEntry != nil {
+		t.Fatalf("pending must not carry a drawdown: %+v", pending)
 	}
 }
