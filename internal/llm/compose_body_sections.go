@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -185,4 +186,33 @@ func RenderComposeSectionDocumentAll(bodies [4]string) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// ComposeMinBodyRunes is the least total body text a four-section compose answer may have.
+const ComposeMinBodyRunes = 40
+
+// ComposeSectionsComplete reports whether a rendered compose document carries a body under
+// all four fixed headings. The renderer always writes the first heading, so an empty or
+// heading-only answer renders as "### 一、信号触发情况" and must not count as an answer.
+func ComposeSectionsComplete(doc string) (bool, string) {
+	bodies, found := ParseRenderedComposeSectionDocument(doc)
+	if !found {
+		return false, "no_sections"
+	}
+	var missing []string
+	total := 0
+	for i, b := range bodies {
+		b = strings.TrimSpace(b)
+		if b == "" {
+			missing = append(missing, fmt.Sprintf("S%d", i+1))
+		}
+		total += len([]rune(b))
+	}
+	if len(missing) > 0 {
+		return false, "missing_sections:" + strings.Join(missing, ",")
+	}
+	if total < ComposeMinBodyRunes {
+		return false, fmt.Sprintf("too_short:%d", total)
+	}
+	return true, ""
 }

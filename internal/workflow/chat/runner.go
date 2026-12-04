@@ -22,6 +22,9 @@ type Runner struct {
 	ComposeLLM           llm.Provider // optional; signal_diagnose diag_compose
 	ComposeModelSource   string       // catalog_pref | env | gateway_fallback | ops_classify_fallback
 	ComposeModelDetail   string       // model name or failure reason
+	// ComposeRetryLLM is tried when ComposeLLM fails or returns an incomplete answer
+	// (the chat gateway model); nil means no second attempt.
+	ComposeRetryLLM llm.Provider
 	JevConfig       *strategydev.JevConfig
 	LabConfig       *LabConfig
 	retryFailedOnly bool
