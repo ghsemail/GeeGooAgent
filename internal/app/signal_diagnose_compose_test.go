@@ -28,3 +28,23 @@ func TestSignalDiagnoseComposeProviderUsesChatNotSynthesis(t *testing.T) {
 		t.Fatalf("source=%q detail=%q", b.Source, b.Detail)
 	}
 }
+
+// The Agent's gateway is swapped per request to the acting user's chat model; compose must
+// still use the system default (registered) model.
+func TestSignalDiagnoseComposeIgnoresPerUserChatGateway(t *testing.T) {
+	defaultGW := llm.NewGateway(&llm.MockProvider{ModelName: "MiniMax-M3.1-Flash"}, llm.GatewayConfig{MaxRetries: 1})
+	userGW := llm.NewGateway(&llm.MockProvider{ModelName: "MiniMax-M3"}, llm.GatewayConfig{MaxRetries: 1})
+	cfg := &config.AppConfig{LLM: config.LLMConfig{Provider: "openai", Model: "MiniMax-M3.1-Flash", TokenKey: "sk-test"}}
+	a := &App{Config: cfg, Gateway: defaultGW}
+	a.invalidateComposeProviderCache()
+	defer a.invalidateComposeProviderCache()
+	a.Agent = agent.New(defaultGW, runtime.NewExecutor(tools.NewRegistry()), tools.NewRegistry())
+	a.Agent.SetGateway(userGW)
+	b := a.ResolveSignalDiagnoseComposeBundle()
+	if b.Source != ComposeSourceDefaultModel || b.Detail != "MiniMax-M3.1-Flash" {
+		t.Fatalf("source=%q detail=%q", b.Source, b.Detail)
+	}
+	if b.Provider == nil || b.Provider.Model() != "MiniMax-M3.1-Flash" {
+		t.Fatalf("provider model=%v", b.Provider)
+	}
+}
