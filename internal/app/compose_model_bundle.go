@@ -60,10 +60,10 @@ func (a *App) buildSignalDiagnoseComposeBundle() ComposeLLMBundle {
 	if p, src, detail := a.signalDiagnoseComposeFromEnvWithMeta(); p != nil {
 		return ComposeLLMBundle{Provider: p, Source: src, Detail: detail}
 	}
-	for _, gw := range []*llm.Gateway{agentGateway(a), a.Gateway} {
-		if gw == nil {
-			continue
-		}
+	// The system default gateway only. The Agent's gateway is swapped per request to the acting
+	// user's chat model selection (runtimeapi chat_stream), which is not the registered default,
+	// and the bundle is cached process-wide.
+	if gw := a.Gateway; gw != nil {
 		model := strings.TrimSpace(gw.Model())
 		fmt.Fprintf(os.Stderr, "signal_diagnose compose: default model %q\n", model)
 		return ComposeLLMBundle{
@@ -76,13 +76,6 @@ func (a *App) buildSignalDiagnoseComposeBundle() ComposeLLMBundle {
 		return ComposeLLMBundle{Provider: p, Source: ComposeSourceOpsFallback, Detail: "ops_classify_fallback"}
 	}
 	return ComposeLLMBundle{Source: ComposeSourceDefaultModel, Detail: "no_llm_configured"}
-}
-
-func agentGateway(a *App) *llm.Gateway {
-	if a == nil || a.Agent == nil {
-		return nil
-	}
-	return a.Agent.Gateway
 }
 
 func (a *App) signalDiagnoseComposeFromEnvWithMeta() (llm.Provider, string, string) {

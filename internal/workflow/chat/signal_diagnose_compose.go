@@ -182,6 +182,9 @@ func (r *Runner) synthesizeSignalDiagnoseJudgment(ctx context.Context, flow *Flo
 				if i > 0 {
 					recordPhaseGauge(flow, "diag_compose:accepted_on_attempt", int64(i+1))
 				}
+				slog.Info("signal_diagnose compose answer accepted",
+					"run_id", flow.RunID, "attempt", i+1, "model", strings.TrimSpace(p.Model()),
+					"source", flow.ComposeModelSource, "chars", len(text))
 			}
 			return text, nil
 		}
