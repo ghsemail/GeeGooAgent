@@ -22,9 +22,9 @@ func (m *reasoningThenAnswerStream) ChatStream(
 ) (*llm.Response, error) {
 	if onDelta != nil {
 		onDelta(llm.StreamDelta{ReasoningContent: "channel reasoning"})
-		onDelta(llm.StreamDelta{Content: "<think>inline plan</think>[[S1]]中文评价正文"})
+		onDelta(llm.StreamDelta{Content: "<think>inline plan</think>[[S1]]中文评价正文[[S2]]第二段正文，引用计算结果中的数量。[[S3]]第三段正文，说明暂定结果与数据限制。[[S4]]第四段正文，给出信号准确性结论。"})
 	}
-	full := "<think>inline plan</think>[[S1]]中文评价正文"
+	full := "<think>inline plan</think>[[S1]]中文评价正文[[S2]]第二段正文，引用计算结果中的数量。[[S3]]第三段正文，说明暂定结果与数据限制。[[S4]]第四段正文，给出信号准确性结论。"
 	return &llm.Response{Content: full, ReasoningContent: "channel reasoning"}, nil
 }
 

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/ghsemail/GeeGooAgent/internal/clients/admin"
 	"github.com/ghsemail/GeeGooAgent/internal/llm"
@@ -57,4 +58,28 @@ func (a *App) ListCatalogComposeCandidates(ctx context.Context) ([]admin.Configu
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// isComposeCatalogExcluded drops catalog rows that cannot write compose text (no token,
+// embedding/decision/JEV rows, forced-reasoning models). Used only by the benchmark listing.
+func isComposeCatalogExcluded(m admin.ConfiguredModel) bool {
+	name := strings.TrimSpace(m.Name)
+	display := strings.TrimSpace(m.DisplayName)
+	blob := strings.ToLower(name + " " + display + " " + m.Kind + " " + m.Type)
+	if strings.TrimSpace(m.Token) == "" || strings.Contains(blob, "embedding") {
+		return true
+	}
+	kind := strings.ToLower(strings.TrimSpace(m.Kind))
+	if kind == "decision" || strings.Contains(kind, "jev") {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(m.Type)) {
+	case "embedding", "decision", "jev", "classify":
+		return true
+	}
+	lowerName := strings.ToLower(name)
+	if strings.Contains(lowerName, "-pro") || strings.Contains(lowerName, "reasoner") {
+		return true
+	}
+	return llm.ModelCatalogLikelyForcedReasoning(name + " " + display)
 }

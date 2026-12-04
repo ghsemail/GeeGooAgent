@@ -39,12 +39,6 @@ func (l *Loop) chatWorkflowRunner() *workflowchat.Runner {
 		ComposeModelSource: composeSource,
 		ComposeModelDetail: composeDetail,
 	}
-	// A second compose attempt on the chat gateway model, used only when the compose
-	// model fails or answers incompletely (signal-diagnose-skills-run compose fix).
-	if retry := llm.ClassifyProviderFromGateway(l.gateway); retry != nil &&
-		(composeLLM == nil || retry.Model() != composeLLM.Model()) {
-		runner.ComposeRetryLLM = retry
-	}
 	if l.strategyDevJev != nil {
 		cfg := l.strategyDevJev()
 		runner.JevConfig = &cfg

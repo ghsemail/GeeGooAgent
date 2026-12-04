@@ -180,8 +180,7 @@ func (r *Runner) synthesizeSignalDiagnoseJudgment(ctx context.Context, flow *Flo
 			if flow != nil {
 				flow.ComposeFallback = false
 				if i > 0 {
-					flow.ComposeModel = strings.TrimSpace(p.Model())
-					flow.ComposeModelSource = "compose_retry"
+					recordPhaseGauge(flow, "diag_compose:accepted_on_attempt", int64(i+1))
 				}
 			}
 			return text, nil
@@ -200,19 +199,18 @@ func (r *Runner) synthesizeSignalDiagnoseJudgment(ctx context.Context, flow *Flo
 	return r.composeFallbackJudgment(flow, lastErr)
 }
 
-// composeProviders lists the compose models to try in order: the configured compose model,
-// then the retry model when it is a different model.
+// composeMaxAttempts is how often the default compose model is asked before the rule
+// summary is used: an incomplete answer is retried once, then replaced.
+const composeMaxAttempts = 2
+
+// composeProviders lists the compose attempts in order: the default compose model, twice.
 func (r *Runner) composeProviders() []llm.Provider {
-	if r == nil {
+	if r == nil || r.ComposeLLM == nil {
 		return nil
 	}
-	var out []llm.Provider
-	if r.ComposeLLM != nil {
+	out := make([]llm.Provider, 0, composeMaxAttempts)
+	for i := 0; i < composeMaxAttempts; i++ {
 		out = append(out, r.ComposeLLM)
-	}
-	if r.ComposeRetryLLM != nil &&
-		(r.ComposeLLM == nil || strings.TrimSpace(r.ComposeRetryLLM.Model()) != strings.TrimSpace(r.ComposeLLM.Model())) {
-		out = append(out, r.ComposeRetryLLM)
 	}
 	return out
 }
