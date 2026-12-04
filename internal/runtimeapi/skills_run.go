@@ -26,6 +26,12 @@ type skillsRunRequest struct {
 	MacroNews     *diagnoseskill.MacroNewsRequest `json:"macro_news,omitempty"`
 
 	MacroNewsOverview *diagnoseskill.MacroNewsOverviewRequest `json:"macro_news_overview,omitempty"`
+
+	// SignalDiagnose is the signal_diagnose skill input: the same block the Strategy
+	// Development page sends as skill_options.signal_diagnose. SessionID optionally reuses
+	// an Agent session (empty = a new session for this diagnosis).
+	SignalDiagnose map[string]any `json:"signal_diagnose,omitempty"`
+	SessionID      string         `json:"session_id,omitempty"`
 }
 
 type diagnoseStrategyInput struct {
@@ -83,6 +89,7 @@ type skillsRunResponse struct {
 	Status    string         `json:"status"`
 	SessionID string         `json:"session_id,omitempty"`
 	Skill     string         `json:"skill"`
+	RunID     string         `json:"run_id,omitempty"`
 	Result    map[string]any `json:"result,omitempty"`
 	Decision  map[string]any `json:"decision,omitempty"`
 	Error     string         `json:"error,omitempty"`
@@ -101,6 +108,11 @@ func (h *Handler) skillsRun(w http.ResponseWriter, r *http.Request) {
 	skill := normalizeSkillName(strings.TrimSpace(req.Skill))
 	if skill == "" {
 		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "skill is required"})
+		return
+	}
+
+	if skill == SkillSignalDiagnose {
+		h.skillsRunSignalDiagnose(w, r, req)
 		return
 	}
 
