@@ -25,10 +25,10 @@ func (m *streamComposeMock) ChatStream(
 	if onDelta != nil {
 		onDelta(llm.StreamDelta{Content: "[[S1]]流式"})
 		m.deltas++
-		onDelta(llm.StreamDelta{Content: "评价"})
+		onDelta(llm.StreamDelta{Content: "评价[[S2]]第二段正文，引用计算结果中的数量。[[S3]]第三段正文，说明暂定结果与数据限制。[[S4]]第四段正文，给出信号准确性结论。"})
 		m.deltas++
 	}
-	return &llm.Response{Content: "[[S1]]流式评价"}, nil
+	return &llm.Response{Content: "[[S1]]流式评价[[S2]]第二段正文，引用计算结果中的数量。[[S3]]第三段正文，说明暂定结果与数据限制。[[S4]]第四段正文，给出信号准确性结论。"}, nil
 }
 
 func TestSignalDiagnoseComposeUsesChatStream(t *testing.T) {

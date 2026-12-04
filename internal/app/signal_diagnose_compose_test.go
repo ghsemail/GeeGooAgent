@@ -23,7 +23,8 @@ func TestSignalDiagnoseComposeProviderUsesChatNotSynthesis(t *testing.T) {
 	if b.Provider == nil {
 		t.Fatal("nil provider")
 	}
-	if b.Source != ComposeSourceGatewayFallback {
+	// The compose step uses the system default model from the start (no catalog preference list).
+	if b.Source != ComposeSourceDefaultModel || b.Detail != "chat-model" {
 		t.Fatalf("source=%q detail=%q", b.Source, b.Detail)
 	}
 }

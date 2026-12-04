@@ -49,6 +49,9 @@ type SignalDiagnoseResult struct {
 	PriceEpisodeFilterStats   *strategydev.EpisodeTriggerFilterStats `json:"price_episode_filter_stats,omitempty"`
 	UsePriceAnalysisEpisodeFilter bool                               `json:"use_price_analysis_episode_filter,omitempty"`
 
+	// Scores are the score_version v2 diagnosis scores (R / K / C3 and A-D) of this run.
+	Scores *strategydev.DiagnoseScores `json:"scores,omitempty"`
+
 	CardStage  string    `json:"card_stage,omitempty"`
 	Status     string    `json:"status,omitempty"`
 	Phase      string    `json:"phase,omitempty"`
@@ -167,6 +170,7 @@ type SignalDiagnoseResultMondayResponse struct {
 	SignalEval     slots.SignalEpisodeEval `json:"signal_eval,omitempty"`
 	EvalJudgment   string                  `json:"eval_judgment,omitempty"`
 	Diagnose            any                     `json:"diagnose,omitempty"`
+	Scores         *strategydev.DiagnoseScores `json:"scores,omitempty"`
 }
 
 // MondayAPIResponse builds the Monday client field set (no ui-payload fallback).
@@ -188,6 +192,11 @@ func MondayAPIResponse(ent *SignalDiagnoseResult) SignalDiagnoseResultMondayResp
 	}
 	if s := strings.TrimSpace(ent.EvalJudgment); s != "" {
 		out.EvalJudgment = s
+	}
+	out.Scores = ent.Scores
+	if out.Scores == nil {
+		// Records saved before scores were persisted: derive them from the saved evaluation.
+		out.Scores = diagnoseScoresForResult(ent)
 	}
 	labSums := strategydev.FilterLabCardSummariesForLongOnly(ent.LabEpisodeSummaries, ent.TradeDirection.LongOnlyEpisodeEval())
 	if len(labSums) > 0 {
@@ -453,7 +462,18 @@ func resultFromFlow(rt *runtime.Session, chat *chatsession.ChatSession, flow *Fl
 	ent.CardStage = flow.CardStage
 	ent.Status = flow.Status
 	ent.Phase = flow.Phase
+	if sc := diagnoseScoresForResult(&ent); sc != nil {
+		ent.Scores = sc
+	}
 	return ent
+}
+
+// diagnoseScoresForResult computes the v2 diagnosis scores from the record's saved evaluation.
+func diagnoseScoresForResult(ent *SignalDiagnoseResult) *strategydev.DiagnoseScores {
+	if ent == nil {
+		return nil
+	}
+	return strategydev.ScoreSignalEval(ent.SignalEval, ent.StockCode, ent.TradeDirection.LongOnlyEpisodeEval())
 }
 
 func draftFlowFromRuntime(rt *runtime.Session) *Flow {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"regexp"
@@ -150,62 +151,136 @@ func (r *Runner) synthesizeSignalDiagnoseJudgment(ctx context.Context, flow *Flo
 	}
 	user := buildSignalDiagnoseComposeUserPrompt(flow, label, freq)
 	recordPhaseGauge(flow, "diag_compose:prompt_chars", int64(len(user)))
-	if r != nil && r.ComposeLLM != nil {
-		msgs := []llm.Message{
-			{Role: llm.RoleSystem, Content: signalDiagnoseJudgmentSystemPrompt()},
-			{Role: llm.RoleUser, Content: user},
-		}
-		composeCtx, cancel := context.WithTimeout(ctx, deadline)
-		defer cancel()
-		var reqTrace llm.ComposeRequestTrace
-		composeCtx = llm.WithComposeRequestTrace(composeCtx, &reqTrace)
-		composeCtx = llm.WithCallMeta(composeCtx, llm.CallMeta{
-			Kind:              llm.TaskClassify,
-			ThinkingOff:       true,
-			MaxTokensOverride: maxTok,
-		})
-		if flow != nil {
-			flow.ComposeRequestTrace = &reqTrace
-		}
-		appendReasoningDebug := func(reason string) {
-			if flow == nil || strings.TrimSpace(reason) == "" {
-				return
-			}
-			flow.ComposeReasoningDebug = truncateRunes(flow.ComposeReasoningDebug+reason, maxComposeReasoningDebugRunes)
-		}
-		if streamer, ok := r.ComposeLLM.(llm.Streamer); ok {
-			// Partial text is not published: it is shown only after the grounding check.
-			state := newComposeStreamState()
-			state.acc.OnThinking = func(s string) { appendReasoningDebug(s) }
-			resp, err := streamer.ChatStream(composeCtx, msgs, nil, 0, maxTok, func(delta llm.StreamDelta) {
-				state.ingestDelta(delta, appendReasoningDebug)
-			})
-			doc, _, _, _, _ := state.snapshot()
-			if text, ok := finalizeLLMComposeAnswer(flow, doc, resp, err, composeCtx); ok {
-				return r.groundedJudgment(flow, text)
-			}
-			return r.composeFallbackJudgment(flow, fmt.Errorf("compose stream: %w", err))
-		}
-		resp, err := r.ComposeLLM.Chat(composeCtx, msgs, nil, 0, maxTok)
-		if resp != nil {
-			if rc := strings.TrimSpace(resp.ReasoningContent); rc != "" {
-				appendReasoningDebug(rc)
-			}
-			if _, extracted := llm.SplitInlineThinking(resp.Content); extracted != "" {
-				appendReasoningDebug(extracted)
-			}
-		}
-		var rendered string
-		if resp != nil {
-			raw := llm.PublicAnswerContent(resp.Content)
-			rendered = llm.RenderComposeSectionDocument(llm.ParseComposeSectionBodies(raw))
-		}
-		if text, ok := finalizeLLMComposeAnswer(flow, rendered, resp, err, composeCtx); ok {
-			return r.groundedJudgment(flow, text)
-		}
-		return r.composeFallbackJudgment(flow, err)
+	msgs := []llm.Message{
+		{Role: llm.RoleSystem, Content: signalDiagnoseJudgmentSystemPrompt()},
+		{Role: llm.RoleUser, Content: user},
 	}
-	return r.composeFallbackJudgment(flow, nil)
+	providers := r.composeProviders()
+	if len(providers) == 0 {
+		logComposeIncomplete(flow, 0, "", "no_compose_model", nil)
+		return r.composeFallbackJudgment(flow, errors.New("no compose model"))
+	}
+	// One overall budget for every attempt.
+	budgetCtx, cancelBudget := context.WithTimeout(ctx, deadline)
+	defer cancelBudget()
+	var lastErr error
+	for i, p := range providers {
+		if i > 0 {
+			recordPhaseGauge(flow, "diag_compose:retry", int64(i))
+		}
+		text, callErr := r.composeAttempt(budgetCtx, flow, p, msgs, maxTok)
+		reason := ""
+		if complete, why := llm.ComposeSectionsComplete(text); !complete {
+			reason = why
+		} else if !judgmentPercentagesGrounded(text, signalDiagnoseComposeFacts(flow)) {
+			recordPhaseGauge(flow, "diag_compose:ungrounded_number", 1)
+			reason = "ungrounded_number"
+		}
+		if reason == "" {
+			if flow != nil {
+				flow.ComposeFallback = false
+				if i > 0 {
+					recordPhaseGauge(flow, "diag_compose:accepted_on_attempt", int64(i+1))
+				}
+			}
+			return text, nil
+		}
+		// An incomplete answer (heading only, missing sections, too short) is never accepted.
+		recordPhaseGauge(flow, "diag_compose:incomplete", int64(i+1))
+		logComposeIncomplete(flow, i+1, p.Model(), reason, callErr)
+		lastErr = fmt.Errorf("attempt %d (%s): %s", i+1, strings.TrimSpace(p.Model()), reason)
+		if callErr != nil {
+			lastErr = fmt.Errorf("%w; %s", lastErr, scrubComposeError(callErr))
+		}
+		if budgetCtx.Err() != nil {
+			break
+		}
+	}
+	return r.composeFallbackJudgment(flow, lastErr)
+}
+
+// composeMaxAttempts is how often the default compose model is asked before the rule
+// summary is used: an incomplete answer is retried once, then replaced.
+const composeMaxAttempts = 2
+
+// composeProviders lists the compose attempts in order: the default compose model, twice.
+func (r *Runner) composeProviders() []llm.Provider {
+	if r == nil || r.ComposeLLM == nil {
+		return nil
+	}
+	out := make([]llm.Provider, 0, composeMaxAttempts)
+	for i := 0; i < composeMaxAttempts; i++ {
+		out = append(out, r.ComposeLLM)
+	}
+	return out
+}
+
+// composeAttempt runs one compose call and returns the rendered four-section document
+// (possibly incomplete) and the call error, if any.
+func (r *Runner) composeAttempt(ctx context.Context, flow *Flow, p llm.Provider, msgs []llm.Message, maxTok int) (string, error) {
+	var reqTrace llm.ComposeRequestTrace
+	composeCtx := llm.WithComposeRequestTrace(ctx, &reqTrace)
+	composeCtx = llm.WithCallMeta(composeCtx, llm.CallMeta{
+		Kind:              llm.TaskClassify,
+		ThinkingOff:       true,
+		MaxTokensOverride: maxTok,
+	})
+	if flow != nil {
+		flow.ComposeRequestTrace = &reqTrace
+	}
+	appendReasoningDebug := func(reason string) {
+		if flow == nil || strings.TrimSpace(reason) == "" {
+			return
+		}
+		flow.ComposeReasoningDebug = truncateRunes(flow.ComposeReasoningDebug+reason, maxComposeReasoningDebugRunes)
+	}
+	if streamer, ok := p.(llm.Streamer); ok {
+		// Partial text is not published: it is shown only after the completeness and grounding checks.
+		state := newComposeStreamState()
+		state.acc.OnThinking = func(s string) { appendReasoningDebug(s) }
+		resp, err := streamer.ChatStream(composeCtx, msgs, nil, 0, maxTok, func(delta llm.StreamDelta) {
+			state.ingestDelta(delta, appendReasoningDebug)
+		})
+		state.applyMetrics(flow)
+		doc, _, _, _, _ := state.snapshot()
+		text, _ := finalizeLLMComposeAnswer(flow, doc, resp, err, composeCtx)
+		return text, err
+	}
+	resp, err := p.Chat(composeCtx, msgs, nil, 0, maxTok)
+	var rendered string
+	if resp != nil {
+		if rc := strings.TrimSpace(resp.ReasoningContent); rc != "" {
+			appendReasoningDebug(rc)
+		}
+		if _, extracted := llm.SplitInlineThinking(resp.Content); extracted != "" {
+			appendReasoningDebug(extracted)
+		}
+		raw := llm.PublicAnswerContent(resp.Content)
+		rendered = llm.RenderComposeSectionDocument(llm.ParseComposeSectionBodies(raw))
+	}
+	text, _ := finalizeLLMComposeAnswer(flow, rendered, resp, err, composeCtx)
+	return text, err
+}
+
+var composeSecretRE = regexp.MustCompile(`(sk-|Bearer\s+)[A-Za-z0-9._\-]+`)
+
+// scrubComposeError keeps a provider error loggable: no keys, bounded length.
+func scrubComposeError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return truncateRunes(composeSecretRE.ReplaceAllString(err.Error(), "$1<redacted>"), 240)
+}
+
+// logComposeIncomplete leaves an observable record whenever a compose answer is rejected.
+func logComposeIncomplete(flow *Flow, attempt int, model, reason string, err error) {
+	runID := ""
+	if flow != nil {
+		runID = flow.RunID
+	}
+	slog.Warn("signal_diagnose compose answer rejected",
+		"run_id", runID, "attempt", attempt, "model", strings.TrimSpace(model),
+		"reason", reason, "error", scrubComposeError(err))
 }
 
 func truncateRunes(s string, max int) string {
@@ -220,14 +295,23 @@ func (r *Runner) composeFallbackJudgment(flow *Flow, cause error) (string, error
 	if flow != nil {
 		flow.ComposeFallback = true
 	}
-	if cause != nil {
-		recordPhaseGauge(flow, "diag_compose:fallback", 1)
+	recordPhaseGauge(flow, "diag_compose:fallback", 1)
+	runID := ""
+	if flow != nil {
+		runID = flow.RunID
 	}
+	slog.Warn("signal_diagnose compose fell back to the rule summary",
+		"run_id", runID, "cause", scrubComposeError(cause))
 	return fallbackSignalDiagnoseJudgment(flow), nil
 }
 
 func finalizeLLMComposeAnswer(flow *Flow, streamed string, resp *llm.Response, err error, composeCtx context.Context) (string, bool) {
 	streamed = strings.TrimSpace(llm.PublicAnswerContent(streamed))
+	// The renderer writes the first heading even for an empty answer: that is not text.
+	if bodies, found := llm.ParseRenderedComposeSectionDocument(streamed); found &&
+		strings.TrimSpace(bodies[0]+bodies[1]+bodies[2]+bodies[3]) == "" {
+		streamed = ""
+	}
 	if streamed != "" {
 		deadline := markComposeDeadline(flow, err, composeCtx)
 		streamed = polishComposeAnswerText(flow, streamed, deadline)
